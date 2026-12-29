@@ -456,8 +456,8 @@ AnalyzeSamples(replaygain_t * rgData, const Float_t * left_samples, const Float_
         cursamplepos += cursamples;
         rgData->totsamp += cursamples;
         if (rgData->totsamp == rgData->sampleWindow) { /* Get the Root Mean Square (RMS) for this set of samples */
-            double const val =
-                STEPS_per_dB * 10. * log10((rgData->lsum + rgData->rsum) / rgData->totsamp * 0.5 +
+            float const val =
+                STEPS_per_dB * 10. * log10f((rgData->lsum + rgData->rsum) / rgData->totsamp * 0.5 +
                                            1.e-37);
             size_t  ival = (val <= 0) ? 0 : (size_t) val;
             if (ival >= sizeof(rgData->A) / sizeof(*(rgData->A)))
@@ -512,7 +512,7 @@ analyzeResult(uint32_t const *Array, size_t len)
     if (elems == 0)
         return GAIN_NOT_ENOUGH_SAMPLES;
 
-    upper = (uint32_t) ceil(elems * (1. - RMS_PERCENTILE));
+    upper = (uint32_t) ceilf(elems * (1. - RMS_PERCENTILE));
     sum = 0;
     for (i = len; i-- > 0;) {
         sum += Array[i];

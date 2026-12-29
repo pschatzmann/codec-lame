@@ -264,12 +264,12 @@ id3v2AddLameVersion(lame_t gfp)
 }
 
 static void
-id3v2AddAudioDuration(lame_t gfp, double ms)
+id3v2AddAudioDuration(lame_t gfp, float ms)
 {
     SessionConfig_t const *const cfg = &gfp->internal_flags->cfg; /* caller checked pointers */
     char    buffer[1024];
     uint64_t const max_ms = (uint64_t) -1;      /* full width of the playlength field */
-    double const max_ms_dbl = (double) max_ms;  /* rounds up past the field, so use >= */
+    float const max_ms_dbl = (float) max_ms;  /* rounds up past the field, so use >= */
     uint64_t playlength_ms;
 
     ms *= 1000;

@@ -27,8 +27,12 @@
 /* Arduino */
 #include "config.h"
 #include "lame.h"
-#if LAME_OPTIMIZE_O2 && defined(__GNUC__) && !defined(__clang__)
+#if defined(__GNUC__) && !defined(__clang__)
+/* constants like 0.5 would otherwise be calculated in double precision */
+#pragma GCC optimize("single-precision-constant")
+#if LAME_OPTIMIZE_O2
 #pragma GCC optimize("O2")
+#endif
 #endif
 
 #include <stdio.h>
@@ -162,11 +166,11 @@ typedef FLOAT sample_t;
 
 #if 1
 #define EQ(a,b) (\
-(fabs(a) > fabs(b)) \
- ? (fabs((a)-(b)) <= (fabs(a) * 1e-6f)) \
- : (fabs((a)-(b)) <= (fabs(b) * 1e-6f)))
+(fabsf(a) > fabsf(b)) \
+ ? (fabsf((a)-(b)) <= (fabsf(a) * 1e-6f)) \
+ : (fabsf((a)-(b)) <= (fabsf(b) * 1e-6f)))
 #else
-#define EQ(a,b) (fabs((a)-(b))<1E-37)
+#define EQ(a,b) (fabsf((a)-(b))<1E-37)
 #endif
 
 #define NEQ(a,b) (!EQ(a,b))
@@ -215,15 +219,10 @@ float_is_finite(float const x)
  *  @return nonzero when @p x is neither NaN nor an infinity.
  */
 static inline int
-double_is_finite(double const x)
+double_is_finite(float const x)
 {
-    double volatile opaque = x;
-    double  value;
-    uint64_t bits;
-
-    value = opaque;
-    memcpy(&bits, &value, sizeof bits);
-    return ((bits >> 52) & 0x7FFu) != 0x7FFu;
+    /* the Arduino port replaces double with float */
+    return float_is_finite(x);
 }
 
 #endif

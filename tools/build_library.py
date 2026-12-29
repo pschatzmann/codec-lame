@@ -3,8 +3,9 @@
 
 Steps:
   1. download the LAME release into original/ (ignored by git), if missing
-  2. copy the libmp3lame sources into a staging directory and adjust the
-     include paths, so that they compile without any special include settings
+  2. copy the libmp3lame sources into a staging directory, adjust the
+     include paths, so that they compile without any special include settings,
+     and replace double with float
   3. apply tools/patches/arduino.patch (the microcontroller specific changes)
   4. replace the generated files in src/liblame
 
@@ -98,13 +99,30 @@ def use_config(text):
                   '#include "config.h"\n', text)
 
 
+# comments and literals are matched first, so that they are not changed
+NOT_CODE = re.compile(r'''(/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')''', re.DOTALL)
+MATH_CALL = re.compile(r"(?<![\w.>])(pow|log|log10|exp|sqrt|sin|cos|atan|floor|ceil|fabs)\s*\(")
+
+
+def use_float(text):
+    """double is emulated in software on microcontrollers with a single
+    precision FPU (e.g. ESP32), which is far too slow: use float everywhere"""
+    parts = NOT_CODE.split(text)
+    for i in range(0, len(parts), 2):
+        code = re.sub(r"\b(long\s+)?double\b", "float", parts[i])
+        parts[i] = MATH_CALL.sub(r"\1f(", code)
+    return "".join(parts)
+
+
 def stage(directory):
     """Writes the unpatched upstream files into the indicated directory"""
     files = upstream_files()
     names = set(files) | ARDUINO_FILES
     for name, source in files.items():
         data = source.read_bytes().replace(b"\r\n", b"\n")
-        text = fix_includes(name, use_config(data.decode("latin-1")), names)
+        text = data.decode("latin-1")
+        if name.endswith((".c", ".h")):
+            text = fix_includes(name, use_float(use_config(text)), names)
         target = directory / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(text.encode("latin-1"))

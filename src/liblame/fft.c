@@ -229,11 +229,11 @@ init_fft(lame_internal_flags * const gfc)
     /* in the interest of merging nspsytune stuff - switch to blackman window */
     for (i = 0; i < BLKSIZE; i++)
         /* blackman window */
-        gfc->cd_psy->window[i] = 0.42 - 0.5 * cos(2 * PI * (i + .5) / BLKSIZE) +
-            0.08 * cos(4 * PI * (i + .5) / BLKSIZE);
+        gfc->cd_psy->window[i] = 0.42 - 0.5 * cosf(2 * PI * (i + .5) / BLKSIZE) +
+            0.08 * cosf(4 * PI * (i + .5) / BLKSIZE);
 
     for (i = 0; i < BLKSIZE_s / 2; i++)
-        gfc->cd_psy->window_s[i] = 0.5 * (1.0 - cos(2.0 * PI * (i + 0.5) / BLKSIZE_s));
+        gfc->cd_psy->window_s[i] = 0.5 * (1.0 - cosf(2.0 * PI * (i + 0.5) / BLKSIZE_s));
 
     gfc->fft_fht = fht;
 #ifdef HAVE_SSE2_INTRINSICS

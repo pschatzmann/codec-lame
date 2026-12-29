@@ -291,10 +291,10 @@ bitrate is more balanced according to the -V value.*/
     f = Max(f_min, f);
     f = Min(f_max, f);
 
-    ath = 3.640 * pow(f, -0.8)
-        - 6.800 * exp(-0.6 * pow(f - 3.4, 2.0))
-        + 6.000 * exp(-0.15 * pow(f - 8.7, 2.0))
-        + (0.6 + 0.04 * value) * 0.001 * pow(f, 4.0);
+    ath = 3.640 * powf(f, -0.8)
+        - 6.800 * expf(-0.6 * powf(f - 3.4, 2.0))
+        + 6.000 * expf(-0.15 * powf(f - 8.7, 2.0))
+        + (0.6 + 0.04 * value) * 0.001 * powf(f, 4.0);
     return ath;
 }
 
@@ -360,7 +360,7 @@ freq2bark(FLOAT freq)
     if (freq < 0)
         freq = 0;
     freq = freq * 0.001;
-    return 13.0 * atan(.76 * freq) + 3.5 * atan(freq * freq / (7.5 * 7.5));
+    return 13.0 * atanf(.76 * freq) + 3.5 * atanf(freq * freq / (7.5 * 7.5));
 }
 
 #if 0
@@ -372,7 +372,7 @@ freq2cbw(FLOAT freq)
 {
     /* input: freq in hz  output: critical band width */
     freq = freq * 0.001;
-    return 25 + 75 * pow(1 + 1.4 * (freq * freq), 0.69);
+    return 25 + 75 * powf(1 + 1.4 * (freq * freq), 0.69);
 }
 
 #endif
@@ -398,7 +398,7 @@ FindNearestBitrate(int bRate, /* legal rates from 8 to 320 */
        exactly: bRate is whatever the caller set */
     for (i = 2; i <= 14; i++) {
         if (bitrate_table[version][i] > 0) {
-            if (ABS((double) bitrate_table[version][i] - bRate) < ABS((double) bitrate - bRate))
+            if (ABS((float) bitrate_table[version][i] - bRate) < ABS((float) bitrate - bRate))
                 bitrate = bitrate_table[version][i];
         }
     }
@@ -447,7 +447,7 @@ nearestBitrateFullIndex(int bitrate)
 
     /* Determine which range the value specified is closer to; the distances in
        double, which holds every difference of two ints exactly */
-    if (((double) upper_range_kbps - bitrate) > ((double) bitrate - lower_range_kbps)) {
+    if (((float) upper_range_kbps - bitrate) > ((float) bitrate - lower_range_kbps)) {
         return lower_range;
     }
     return upper_range;
@@ -569,11 +569,11 @@ blackman(FLOAT x, FLOAT fcn, int l)
         x = 1;
     x2 = x - .5;
 
-    bkwn = 0.42 - 0.5 * cos(2 * x * PI) + 0.08 * cos(4 * x * PI);
-    if (fabs(x2) < 1e-9)
+    bkwn = 0.42 - 0.5 * cosf(2 * x * PI) + 0.08 * cosf(4 * x * PI);
+    if (fabsf(x2) < 1e-9)
         return wcn / PI;
     else
-        return (bkwn * sin(l * wcn * x2) / (PI * l * x2));
+        return (bkwn * sinf(l * wcn * x2) / (PI * l * x2));
 
 
 }
@@ -600,7 +600,7 @@ fill_buffer_resample(lame_internal_flags * gfc,
 {
     SessionConfig_t const *const cfg = &gfc->cfg;
     EncStateVar_t *esv = &gfc->sv_enc;
-    double  resample_ratio = (double)cfg->samplerate_in / (double)cfg->samplerate_out;
+    float  resample_ratio = (float)cfg->samplerate_in / (float)cfg->samplerate_out;
     int     BLACKSIZE;
     FLOAT   offset;
     int     i, j = 0, k;
@@ -613,7 +613,7 @@ fill_buffer_resample(lame_internal_flags * gfc,
     if (bpc > BPC)
         bpc = BPC;
 
-    intratio = (fabs(resample_ratio - floor(.5 + resample_ratio)) < FLT_EPSILON);
+    intratio = (fabsf(resample_ratio - floorf(.5 + resample_ratio)) < FLT_EPSILON);
     fcn = 1.00 / resample_ratio;
     if (fcn > 1.00)
         fcn = 1.00;
@@ -674,11 +674,11 @@ fill_buffer_resample(lame_internal_flags * gfc,
     /* time of j'th element in inbuf = itime + j/ifreq; */
     /* time of k'th element in outbuf   =  j/ofreq */
     for (k = 0; k < desired_len; k++) {
-        double  time0 = k * resample_ratio; /* time of k'th output sample */
+        float  time0 = k * resample_ratio; /* time of k'th output sample */
         FLOAT   xvalue;
         int     joff;
 
-        j = floor(time0 - esv->itime[ch]);
+        j = floorf(time0 - esv->itime[ch]);
 
         /* check if we need more input data */
         if ((filter_l + j - filter_l / 2) >= len)
@@ -696,10 +696,10 @@ fill_buffer_resample(lame_internal_flags * gfc,
            samplerate_out), where offset is identically 0.  Sample rates are
            always integers, so no runtime bounds guard is needed here - the
            assert is a development-time sanity check, compiled out under NDEBUG. */
-        assert(fabs(offset) <= .501);
+        assert(fabsf(offset) <= .501);
 
         /* find the closest precomputed window for this offset: */
-        joff = floor((offset * 2 * bpc) + bpc + .5);
+        joff = floorf((offset * 2 * bpc) + bpc + .5);
 
         xvalue = 0.;
         for (i = 0; i <= filter_l; ++i) {
@@ -1562,7 +1562,7 @@ init_log_table(void)
 
     if (!init) {
         for (j = 0; j < LOG2_SIZE + 1; j++)
-            log_table[j] = log(1.0f + j / (ieee754_float32_t) LOG2_SIZE) / log(2.0f);
+            log_table[j] = logf(1.0f + j / (ieee754_float32_t) LOG2_SIZE) / logf(2.0f);
     }
     init = 1;
 }

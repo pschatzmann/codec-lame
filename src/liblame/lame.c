@@ -106,7 +106,7 @@ filter_coef(FLOAT x)
     if (x <= 0.0)
         return 1.0;
 
-    return cos(PI / 2 * x);
+    return cosf(PI / 2 * x);
 }
 
 static void
@@ -201,7 +201,7 @@ lame_init_params_ppflt(lame_internal_flags * gfc)
 
 
 static void
-optimum_bandwidth(double *const lowerlimit, double *const upperlimit, const int bitrate)
+optimum_bandwidth(float *const lowerlimit, float *const upperlimit, const int bitrate)
 {
 /*
  *  Input:
@@ -411,8 +411,8 @@ lame_init_qval(lame_global_flags * gfp)
 
 
 
-static double
-linear_int(double a, double b, double m)
+static float
+linear_int(float a, float b, float m)
 {
     return a + m * (b - a);
 }
@@ -429,11 +429,11 @@ linear_int(double a, double b, double m)
  * \return the value of \a x at \a VBR_q, interpolated towards the next by
  *         \a VBR_q_frac.
  */
-static double
-default_lowpass(int const x[11], double fallback, int VBR_q, float VBR_q_frac)
+static float
+default_lowpass(int const x[11], float fallback, int VBR_q, float VBR_q_frac)
 {
     if (0 <= VBR_q && VBR_q <= 9) {
-        double  a = x[VBR_q], b = x[VBR_q + 1], m = VBR_q_frac;
+        float  a = x[VBR_q], b = x[VBR_q + 1], m = VBR_q_frac;
         return linear_int(a, b, m);
     }
     return fallback;
@@ -743,7 +743,7 @@ init_params(lame_global_flags * gfp)
         {
             /* a small enough ratio asks for more kbit/s than an int holds;
                cap it where bits per second still fit */
-            double const kbps = gfp->samplerate_out * 16 * cfg->channels_out / (1.e3 * gfp->compression_ratio);
+            float const kbps = gfp->samplerate_out * 16 * cfg->channels_out / (1.e3 * gfp->compression_ratio);
             gfp->brate = kbps < INT_MAX / 1000 ? (int) kbps : INT_MAX / 1000;
         }
 
@@ -791,7 +791,7 @@ init_params(lame_global_flags * gfp)
         for (i = 2; i < (int) dimension_of(m); ++i) {
             if (gfp->samplerate_in == m[i].sr_a) {
                 if (qval < m[i].qa) {
-                    double d = qval / m[i].qa;
+                    float d = qval / m[i].qa;
                     d = d * m[i].ta;
                     gfp->VBR_q = (int)d;
                     gfp->VBR_q_frac = d - gfp->VBR_q;
@@ -801,7 +801,7 @@ init_params(lame_global_flags * gfp)
                 if (m[i].qa <= qval && qval < m[i].qb) {
                     float const q_ = m[i].qb-m[i].qa;
                     float const t_ = m[i].tb-m[i].ta;
-                    double d = m[i].ta + t_ * (qval-m[i].qa) / q_;
+                    float d = m[i].ta + t_ * (qval-m[i].qa) / q_;
                     gfp->VBR_q = (int)d;
                     gfp->VBR_q_frac = d - gfp->VBR_q;
                     gfp->samplerate_out = m[i].sr_a;
@@ -818,8 +818,8 @@ init_params(lame_global_flags * gfp)
     /* if a filter has not been enabled, see if we should add one: */
     /****************************************************************/
     if (gfp->lowpassfreq == 0) {
-        double  lowpass = 16000;
-        double  highpass;
+        float  lowpass = 16000;
+        float  highpass;
 
         switch (cfg->vbr) {
         case vbr_off:{
@@ -888,7 +888,7 @@ init_params(lame_global_flags * gfp)
     cfg->samplerate_out = gfp->samplerate_out;
     /* What an encode call and the flush return grows with the upsampling
        ratio; past this one the buffer sizes lame.h gives no longer hold. */
-    if (cfg->samplerate_out > MAX_UPSAMPLING_RATIO * (double) cfg->samplerate_in) {
+    if (cfg->samplerate_out > MAX_UPSAMPLING_RATIO * (float) cfg->samplerate_in) {
         ERRORF(gfc, "Error: an input sample rate of %d Hz cannot be resampled to %d Hz,"
                " more than %d times as high\n", cfg->samplerate_in, cfg->samplerate_out,
                MAX_UPSAMPLING_RATIO);
@@ -1233,7 +1233,7 @@ init_params(lame_global_flags * gfp)
 
 
     /* initialize internal adaptive ATH settings  -jd */
-    gfc->ATH->aa_sensitivity_p = pow(10.0, gfp->athaa_sensitivity / -10.0);
+    gfc->ATH->aa_sensitivity_p = powf(10.0, gfp->athaa_sensitivity / -10.0);
 
 
     if (gfp->short_blocks == short_block_not_set) {
@@ -1371,6 +1371,12 @@ init_params(lame_global_flags * gfp)
         cfg->findPeakSample = 1;
 
     if (cfg->findReplayGain) {
+        /* the ReplayGain analysis needs 85 KB: only allocate it on demand */
+        if (gfc->sv_rpg.rgdata == NULL) {
+            gfc->sv_rpg.rgdata = lame_calloc(replaygain_t, 1);
+            if (NULL == gfc->sv_rpg.rgdata)
+                return -1;
+        }
         (void) InitGainAnalysis(gfc->sv_rpg.rgdata, cfg->samplerate_out);
     }
 
@@ -1416,7 +1422,7 @@ lame_print_config(const lame_global_flags * gfp)
 {
     lame_internal_flags const *gfc;
     SessionConfig_t const *cfg;
-    double  out_samplerate, in_samplerate;
+    float  out_samplerate, in_samplerate;
 
     if (!is_lame_global_flags_valid(gfp) || gfp->internal_flags == 0) {
         return;
@@ -1664,9 +1670,9 @@ print_internals_psychoacoustic(lame_internal_flags const *gfc)
 
     MSGF(gfc, "\texperimental psy tunings by Naoki Shibata\n");
     MSGF(gfc, "\t   adjust masking bass=%g dB, alto=%g dB, treble=%g dB, sfb21=%g dB\n",
-         10 * log10(gfc->sv_qnt.longfact[0]),
-         10 * log10(gfc->sv_qnt.longfact[7]),
-         10 * log10(gfc->sv_qnt.longfact[14]), 10 * log10(gfc->sv_qnt.longfact[21]));
+         10 * log10f(gfc->sv_qnt.longfact[0]),
+         10 * log10f(gfc->sv_qnt.longfact[7]),
+         10 * log10f(gfc->sv_qnt.longfact[14]), 10 * log10f(gfc->sv_qnt.longfact[21]));
 
     MSGF(gfc, "\tusing temporal masking effect: %s\n", cfg->use_temporal_masking_effect ? "yes" : "no");
     MSGF(gfc, "\tinterchannel masking ratio: %g\n", cfg->interChRatio);
@@ -1717,7 +1723,7 @@ save_gain_values(lame_internal_flags * gfc)
     if (cfg->findReplayGain) {
         FLOAT const RadioGain = (FLOAT) GetTitleGain(rsv->rgdata);
         if (NEQ(RadioGain, (FLOAT) GAIN_NOT_ENOUGH_SAMPLES)) {
-            rov->RadioGain = (int) floor(RadioGain * 10.0 + 0.5); /* round to nearest */
+            rov->RadioGain = (int) floorf(RadioGain * 10.0 + 0.5); /* round to nearest */
         }
         else {
             rov->RadioGain = 0;
@@ -1727,10 +1733,10 @@ save_gain_values(lame_internal_flags * gfc)
     /* find the gain and scale change required for no clipping */
     if (cfg->findPeakSample) {
         if (rov->PeakSample > 0) {
-            rov->noclipGainChange = (int) ceil(log10(rov->PeakSample / 32767.0) * 20.0 * 10.0); /* round up */
+            rov->noclipGainChange = (int) ceilf(log10f(rov->PeakSample / 32767.0) * 20.0 * 10.0); /* round up */
 
             if (rov->noclipGainChange > 0) { /* clipping occurs */
-                rov->noclipScale = floor((32767.0f / rov->PeakSample) * 100.0f) / 100.0f; /* round down */
+                rov->noclipScale = floorf((32767.0f / rov->PeakSample) * 100.0f) / 100.0f; /* round down */
             }
             else        /* no clipping */
                 rov->noclipScale = -1.0f;
@@ -1993,15 +1999,15 @@ lame_copy_inbuffer(lame_internal_flags* gfc,
     sample_t* ib1 = esv->in_buffer_1;
     FLOAT   m[2][2];
     FLOAT const loudest = MAX_INPUT_SCALE * 32768.0f;
-    double  gain_l, gain_r, gain;
+    float  gain_l, gain_r, gain;
 
     /* Apply user defined re-scaling */
     m[0][0] = s * cfg->pcm_transform[0][0];
     m[0][1] = s * cfg->pcm_transform[0][1];
     m[1][0] = s * cfg->pcm_transform[1][0];
     m[1][1] = s * cfg->pcm_transform[1][1];
-    gain_l = fabs(m[0][0]) + fabs(m[0][1]);
-    gain_r = fabs(m[1][0]) + fabs(m[1][1]);
+    gain_l = fabsf(m[0][0]) + fabsf(m[0][1]);
+    gain_r = fabsf(m[1][0]) + fabsf(m[1][1]);
     gain = gain_l > gain_r ? gain_l : gain_r;
 
     /* Integer sample types cannot represent NaN or infinity; only the floating
@@ -2059,13 +2065,13 @@ lame_copy_inbuffer(lame_internal_flags* gfc,
         COPY_INTEGER(int, 2147483648.0);
         break;
     case pcm_long_type:
-        COPY_INTEGER(long int, (double) LONG_MAX + 1.0);
+        COPY_INTEGER(long int, (float) LONG_MAX + 1.0);
         break;
     case pcm_float_type:
         COPY_AND_TRANSFORM(float, VALIDATE_FLOAT, BOUND_CHECK);
         break;
     case pcm_double_type:
-        COPY_AND_TRANSFORM(double, VALIDATE_DOUBLE, BOUND_CHECK);
+        COPY_AND_TRANSFORM(float, VALIDATE_DOUBLE, BOUND_CHECK);
         break;
     }
     return 0;
@@ -2167,7 +2173,7 @@ lame_encode_buffer_interleaved_ieee_float(lame_t gfp,
 
 int
 lame_encode_buffer_ieee_double(lame_t gfp,
-                         const double pcm_l[], const double pcm_r[], const int nsamples,
+                         const float pcm_l[], const float pcm_r[], const int nsamples,
                          unsigned char *mp3buf, const int mp3buf_size)
 {
     /* input is assumed to be normalized to +/- 1.0 for full scale */
@@ -2177,7 +2183,7 @@ lame_encode_buffer_ieee_double(lame_t gfp,
 
 int
 lame_encode_buffer_interleaved_ieee_double(lame_t gfp,
-                         const double pcm[], const int nsamples,
+                         const float pcm[], const int nsamples,
                          unsigned char *mp3buf, const int mp3buf_size)
 {
     /* input is assumed to be normalized to +/- 1.0 for full scale */
@@ -2486,7 +2492,7 @@ lame_encode_flush(lame_global_flags * gfp, unsigned char *mp3buffer, int mp3buff
     int     pcm_samples_per_frame;
     int     mf_needed;
     int     is_resampling_necessary;
-    double  resample_ratio = 1;
+    float  resample_ratio = 1;
 
     if (!is_lame_global_flags_valid(gfp)) {
         return -3;
@@ -2511,7 +2517,7 @@ lame_encode_flush(lame_global_flags * gfp, unsigned char *mp3buffer, int mp3buff
 
     is_resampling_necessary = isResamplingNecessary(cfg);
     if (is_resampling_necessary) {
-        resample_ratio = (double)cfg->samplerate_in / (double)cfg->samplerate_out;
+        resample_ratio = (float)cfg->samplerate_in / (float)cfg->samplerate_out;
         /* delay due to resampling; needs to be fixed, if resampling code gets changed */
         samples_to_encode += 16. / resample_ratio;
     }
@@ -2771,10 +2777,6 @@ lame_init_internal_flags(lame_internal_flags* gfc)
     if (NULL == gfc->ATH)
         return -2;      /* maybe error codes should be enumerated in lame.h ?? */
 
-    gfc->sv_rpg.rgdata = lame_calloc(replaygain_t, 1);
-    if (NULL == gfc->sv_rpg.rgdata) {
-        return -2;
-    }
     return 0;
 }
 
@@ -2858,7 +2860,8 @@ lame_init_old(lame_global_flags * gfp)
     gfp->report.errorf = &lame_report_def;
     gfp->report.msgf = &lame_report_def;
 
-    gfp->internal_flags = lame_calloc(lame_internal_flags, 1);
+    gfp->internal_flags = (lame_internal_flags *)
+        lame_fast_calloc(1, sizeof(lame_internal_flags));
 
     if (lame_init_internal_flags(gfp->internal_flags) < 0) {
         freegfc(gfp->internal_flags);

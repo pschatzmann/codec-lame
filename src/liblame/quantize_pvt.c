@@ -342,7 +342,7 @@ compute_ath(lame_internal_flags const* gfc)
 
     /*  work in progress, don't rely on it too much
      */
-    gfc->ATH->floor = 10. * log10(ATHmdct(cfg, -1.));
+    gfc->ATH->floor = 10. * log10f(ATHmdct(cfg, -1.));
 }
 
 
@@ -374,21 +374,21 @@ iteration_init(lame_internal_flags * gfc)
 
         pow43[0] = 0.0;
         for (i = 1; i < PRECALC_SIZE; i++)
-            pow43[i] = pow((FLOAT) i, 4.0 / 3.0);
+            pow43[i] = powf((FLOAT) i, 4.0 / 3.0);
 
 #if TAKEHIRO_IEEE754_HACK
         adj43asm[0] = 0.0;
         for (i = 1; i < PRECALC_SIZE; i++)
-            adj43asm[i] = i - 0.5 - pow(0.5 * (pow43[i - 1] + pow43[i]), 0.75);
+            adj43asm[i] = i - 0.5 - powf(0.5 * (pow43[i - 1] + pow43[i]), 0.75);
 #else
         for (i = 0; i < PRECALC_SIZE - 1; i++)
-            adj43[i] = (i + 1) - pow(0.5 * (pow43[i] + pow43[i + 1]), 0.75);
+            adj43[i] = (i + 1) - powf(0.5 * (pow43[i] + pow43[i + 1]), 0.75);
         adj43[i] = 0.5;
 #endif
         for (i = 0; i < Q_MAX; i++)
-            ipow20[i] = pow(2.0, (double) (i - GLOBAL_GAIN_UNITY) * -0.1875);
+            ipow20[i] = powf(2.0, (float) (i - GLOBAL_GAIN_UNITY) * -0.1875);
         for (i = 0; i <= Q_MAX + Q_MAX2; i++)
-            pow20[i] = pow(2.0, (double) (i - GLOBAL_GAIN_UNITY - Q_MAX2) * 0.25);
+            pow20[i] = powf(2.0, (float) (i - GLOBAL_GAIN_UNITY - Q_MAX2) * 0.25);
 
         huffman_init(gfc);
         init_xrpow_core_init(gfc);
@@ -648,7 +648,7 @@ find_max_nonzero_coeff(lame_internal_flags const *gfc, gr_info const *cod_info)
     int     k;
 
     for (k = 575; k > 0; --k) {
-        if (fabs(xr[k]) > 1e-12f) {
+        if (fabsf(xr[k]) > 1e-12f) {
             max_nonzero = k;
             break;
         }
@@ -838,10 +838,10 @@ calc_noise_core_c(const gr_info * const cod_info, int *startline, int l, FLOAT s
         ix01[1] = step;
         while (l--) {
             FLOAT   temp;
-            temp = fabs(cod_info->granule.xr[j]) - ix01[ix[j]];
+            temp = fabsf(cod_info->granule.xr[j]) - ix01[ix[j]];
             j++;
             noise += temp * temp;
-            temp = fabs(cod_info->granule.xr[j]) - ix01[ix[j]];
+            temp = fabsf(cod_info->granule.xr[j]) - ix01[ix[j]];
             j++;
             noise += temp * temp;
         }
@@ -849,10 +849,10 @@ calc_noise_core_c(const gr_info * const cod_info, int *startline, int l, FLOAT s
     else {
         while (l--) {
             FLOAT   temp;
-            temp = fabs(cod_info->granule.xr[j]) - pow43[ix[j]] * step;
+            temp = fabsf(cod_info->granule.xr[j]) - pow43[ix[j]] * step;
             j++;
             noise += temp * temp;
-            temp = fabs(cod_info->granule.xr[j]) - pow43[ix[j]] * step;
+            temp = fabsf(cod_info->granule.xr[j]) - pow43[ix[j]] * step;
             j++;
             noise += temp * temp;
         }

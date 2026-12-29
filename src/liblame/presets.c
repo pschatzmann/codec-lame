@@ -32,7 +32,7 @@
 
 /* Sets an option if the caller enforces the preset or left the option at its default. */
 #define SET_OPTION(opt, val, def) do { \
-        if (enforce || !(fabs(lame_get_##opt(gfp) - def) > 0)) \
+        if (enforce || !(fabsf(lame_get_##opt(gfp) - def) > 0)) \
             (void) lame_set_##opt(gfp, val); \
     } while (0)
 
@@ -201,8 +201,8 @@ apply_vbr_preset(lame_global_flags * gfp, int a, int enforce)
     }
     gfp->internal_flags->cfg.minval = set->minval;
     {   /* take care of gain adjustments */
-        double const abs_scale = fabs(gfp->scale);
-        double const y = (abs_scale > 0.f) ? (10.f * log10(abs_scale)) : 0.f;
+        float const abs_scale = fabsf(gfp->scale);
+        float const y = (abs_scale > 0.f) ? (10.f * log10f(abs_scale)) : 0.f;
         gfp->internal_flags->cfg.ATHfixpoint = set->ath_fixpoint - y;
     }
 }

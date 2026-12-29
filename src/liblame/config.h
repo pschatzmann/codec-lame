@@ -37,6 +37,20 @@
 #  define ESP_PSRAM_ENABLE_LIMIT 1024
 #endif
 
+// The data which is used all the time (ca. 130 KB) is kept in the fast internal
+// RAM, as long as LAME_INTERNAL_RAM_RESERVE bytes of it remain free for the rest
+// of the application: without this 44.1 kHz stereo is not real time on an ESP32.
+// Set it to -1 to use PSRAM for all big allocations.
+#ifndef LAME_INTERNAL_RAM_RESERVE
+#  define LAME_INTERNAL_RAM_RESERVE (1024 * 64)
+#endif
+
+// Size of the sample buffer in frames of 1152 samples beyond the required
+// minimum: upstream uses 4 (+37 KB) to move the samples less often
+#ifndef MFBUF_SLIDE_FRAMES
+#  define MFBUF_SLIDE_FRAMES 0
+#endif
+
 // Not all microcontroller support vararg methods: alternative impelemtation of logging using the preprocessor
 #ifndef USE_LOGGING_HACK
 #  define USE_LOGGING_HACK 1

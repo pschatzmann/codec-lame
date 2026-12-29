@@ -104,8 +104,8 @@ extern  "C" {
 #define         FAST_LOG10(x)       (fast_log2(x)*(LOG2/LOG10))
 #define         FAST_LOG10_X(x,y)   (fast_log2(x)*(LOG2/LOG10*(y)))
 #else
-#define         FAST_LOG10(x)       log10(x)
-#define         FAST_LOG10_X(x,y)   (log10(x)*(y))
+#define         FAST_LOG10(x)       log10f(x)
+#define         FAST_LOG10_X(x,y)   (log10f(x)*(y))
 #endif
 
 
@@ -257,7 +257,7 @@ extern  "C" {
 #define RESAMPLE_HELD_INPUT (RESAMPLE_FILTER_LENGTH + 2)
         /* the largest output/input rate ratio lame_init_params() accepts */
 #define MAX_UPSAMPLING_RATIO 128
-        double  itime[2]; /* float precision seems to be not enough */
+        float  itime[2]; /* float precision seems to be not enough */
         sample_t *inbuf_old[2];
         sample_t *blackfilt[2 * BPC + 1];
 
@@ -311,7 +311,9 @@ extern  "C" {
 /* The frames of 1152 samples, the longest frame, that mfbuf holds beyond
    MFSIZE: the samples in use move down to its start only when the next frame
    would not fit behind them. */
+#ifndef MFBUF_SLIDE_FRAMES
 #define MFBUF_SLIDE_FRAMES 4
+#endif
 #define MFBUF_SIZE  ( MFSIZE + MFBUF_SLIDE_FRAMES*1152 )
         sample_t mfbuf[2][MFBUF_SIZE];
 

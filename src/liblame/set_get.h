@@ -43,7 +43,7 @@ extern  "C" {
     int CDECL lame_set_sfscale(lame_global_flags *, int);
     int CDECL lame_get_sfscale(const lame_global_flags *);
 
-    void CDECL lame_set_msfix(lame_t gfp, double msfix);
+    void CDECL lame_set_msfix(lame_t gfp, float msfix);
 
 /* short-block thresholds (individual setters; the two-arg combiner below is
    frontend-only). Applied by presets.c. */

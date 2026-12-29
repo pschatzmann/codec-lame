@@ -121,7 +121,7 @@ Xing_seek_table(VBR_seek_info_t const* v, unsigned char *t)
 
     for (i = 1; i < NUMTOCENTRIES; ++i) {
         float   j = i / (float) NUMTOCENTRIES, act, sum;
-        indx = (int) (floor(j * v->pos));
+        indx = (int) (floorf(j * v->pos));
         if (indx > v->pos - 1)
             indx = v->pos - 1;
         act = v->bag[indx];
@@ -459,7 +459,7 @@ PutLameVBR(lame_global_flags const *gfp, size_t nMusicLength, uint8_t * pbtStrea
     /* peak sample */
     if (cfg->findPeakSample) {
         /* the peak scaled to 2^23, or the field's largest value if it does not fit */
-        double const peak = (((FLOAT) gfc->ov_rpg.PeakSample) / 32767.0) * pow(2, 23) + .5;
+        float const peak = (((FLOAT) gfc->ov_rpg.PeakSample) / 32767.0) * powf(2, 23) + .5;
         nPeakSignalAmplitude = peak < 4294967296.0 ? (uint32_t) peak : 0xFFFFFFFFu;
     }
 

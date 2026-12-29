@@ -78,8 +78,8 @@ extern  "C" {
         Float_t *rout;
         long    sampleWindow; /* number of samples required to reach number of milliseconds required for RMS window */
         long    totsamp;
-        double  lsum;
-        double  rsum;
+        float  lsum;
+        float  rsum;
         Float_t linprebuf[MAX_ORDER * 2];
         Float_t lstepbuf[MAX_SAMPLES_PER_WINDOW + MAX_ORDER];
         Float_t loutbuf[MAX_SAMPLES_PER_WINDOW + MAX_ORDER];

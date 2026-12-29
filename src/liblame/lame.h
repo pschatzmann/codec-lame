@@ -517,7 +517,7 @@ int CDECL lame_get_experimentalZ(const lame_global_flags *);
 int CDECL lame_set_exp_nspsytune(lame_global_flags *, int);
 int CDECL lame_get_exp_nspsytune(const lame_global_flags *);
 
-void CDECL lame_set_msfix(lame_global_flags *, double);
+void CDECL lame_set_msfix(lame_global_flags *, float);
 float CDECL lame_get_msfix(const lame_global_flags *);
 
 
@@ -925,8 +925,8 @@ int CDECL lame_encode_buffer_interleaved_ieee_float(
  */
 int CDECL lame_encode_buffer_ieee_double(
         lame_t          gfp,
-        const double    pcm_l [],          /* PCM data for left channel     */
-        const double    pcm_r [],          /* PCM data for right channel    */
+        const float    pcm_l [],          /* PCM data for left channel     */
+        const float    pcm_r [],          /* PCM data for right channel    */
         const int       nsamples,
         unsigned char * mp3buf,
         const int       mp3buf_size);
@@ -941,7 +941,7 @@ int CDECL lame_encode_buffer_ieee_double(
  */
 int CDECL lame_encode_buffer_interleaved_ieee_double(
         lame_t          gfp,
-        const double    pcm[],             /* PCM data for left and right
+        const float    pcm[],             /* PCM data for left and right
                                               channel, interleaved          */
         const int       nsamples,
         unsigned char * mp3buf,
@@ -1560,6 +1560,9 @@ typedef enum {
 /* Arduino: platform functions which are implemented in etc.cpp */
 void CDECL lame_abort(void);
 void* CDECL debug_calloc(size_t count, size_t size);
+/* like debug_calloc, but prefers the internal RAM for the data which is used
+   all the time */
+void* lame_fast_calloc(size_t count, size_t size);
 int CDECL getFreeHeap(void);
 
 #if defined(__cplusplus)

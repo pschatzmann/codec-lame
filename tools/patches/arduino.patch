@@ -98,7 +98,20 @@
      iteration_init(gfc);
      if (psymodel_init(gfp) != 0)
          return -1;
-@@ -2472,7 +2475,7 @@
+@@ -1368,6 +1371,12 @@
+         cfg->findPeakSample = 1;
+ 
+     if (cfg->findReplayGain) {
++        /* the ReplayGain analysis needs 85 KB: only allocate it on demand */
++        if (gfc->sv_rpg.rgdata == NULL) {
++            gfc->sv_rpg.rgdata = lame_calloc(replaygain_t, 1);
++            if (NULL == gfc->sv_rpg.rgdata)
++                return -1;
++        }
+         (void) InitGainAnalysis(gfc->sv_rpg.rgdata, cfg->samplerate_out);
+     }
+ 
+@@ -2472,7 +2481,7 @@
      lame_internal_flags *gfc;
      SessionConfig_t const *cfg;
      EncStateVar_t *esv;
@@ -107,7 +120,7 @@
      int     imp3 = 0, mp3count, mp3buffer_size_remaining;
  
      /* we always add POSTDELAY=288 padding to make sure granule with real
-@@ -2504,7 +2507,6 @@
+@@ -2504,7 +2513,6 @@
  
      samples_to_encode = esv->mf_samples_to_encode - POSTDELAY;
  
@@ -115,7 +128,7 @@
      mp3count = 0;
  
      is_resampling_necessary = isResamplingNecessary(cfg);
-@@ -2627,6 +2629,7 @@
+@@ -2627,6 +2635,7 @@
          if (gfp->lame_allocated_gfp) {
              gfp->lame_allocated_gfp = 0;
              free(gfp);
@@ -123,7 +136,28 @@
          }
      }
      return ret;
-@@ -2923,6 +2926,7 @@
+@@ -2768,10 +2777,6 @@
+     if (NULL == gfc->ATH)
+         return -2;      /* maybe error codes should be enumerated in lame.h ?? */
+ 
+-    gfc->sv_rpg.rgdata = lame_calloc(replaygain_t, 1);
+-    if (NULL == gfc->sv_rpg.rgdata) {
+-        return -2;
+-    }
+     return 0;
+ }
+ 
+@@ -2855,7 +2860,8 @@
+     gfp->report.errorf = &lame_report_def;
+     gfp->report.msgf = &lame_report_def;
+ 
+-    gfp->internal_flags = lame_calloc(lame_internal_flags, 1);
++    gfp->internal_flags = (lame_internal_flags *)
++        lame_fast_calloc(1, sizeof(lame_internal_flags));
+ 
+     if (lame_init_internal_flags(gfp->internal_flags) < 0) {
+         freegfc(gfp->internal_flags);
+@@ -2923,6 +2929,7 @@
      }
  
      gfp->lame_allocated_gfp = 1;
@@ -156,13 +190,16 @@
  
  /* maximum size of mp3buffer needed if you encode at most 1152 samples for
     each call to lame_encode_buffer.  see lame_encode_buffer()
-@@ -1550,6 +1557,11 @@
+@@ -1550,6 +1557,14 @@
  
  } lame_errorcodes_t;
  
 +/* Arduino: platform functions which are implemented in etc.cpp */
 +void CDECL lame_abort(void);
 +void* CDECL debug_calloc(size_t count, size_t size);
++/* like debug_calloc, but prefers the internal RAM for the data which is used
++   all the time */
++void* lame_fast_calloc(size_t count, size_t size);
 +int CDECL getFreeHeap(void);
 +
  #if defined(__cplusplus)
@@ -170,21 +207,25 @@
  #endif
 --- a/machine.h
 +++ b/machine.h
-@@ -24,6 +24,13 @@
+@@ -24,6 +24,17 @@
  
  #include "version.h"
  
 +/* Arduino */
 +#include "config.h"
 +#include "lame.h"
-+#if LAME_OPTIMIZE_O2 && defined(__GNUC__) && !defined(__clang__)
++#if defined(__GNUC__) && !defined(__clang__)
++/* constants like 0.5 would otherwise be calculated in double precision */
++#pragma GCC optimize("single-precision-constant")
++#if LAME_OPTIMIZE_O2
 +#pragma GCC optimize("O2")
++#endif
 +#endif
 +
  #include <stdio.h>
  #include <assert.h>
  
-@@ -146,7 +153,7 @@
+@@ -146,7 +157,7 @@
  #define compiletime_assert_paste2(a,b) a##b
  #define compiletime_assert_paste(a,b) compiletime_assert_paste2(a,b)
  #define compiletime_assert(expression) enum{compiletime_assert_paste(static_assert_line_,__LINE__) = 1/((expression)?1:0)}
@@ -193,6 +234,22 @@
  #define multiple_of(CHUNK, COUNT) (\
    ( (COUNT) < 1 || (CHUNK) < 1 || (COUNT) % (CHUNK) == 0 ) \
    ? (COUNT) \
+@@ -210,13 +221,8 @@
+ static inline int
+ double_is_finite(float const x)
+ {
+-    float volatile opaque = x;
+-    float  value;
+-    uint64_t bits;
+-
+-    value = opaque;
+-    memcpy(&bits, &value, sizeof bits);
+-    return ((bits >> 52) & 0x7FFu) != 0x7FFu;
++    /* the Arduino port replaces double with float */
++    return float_is_finite(x);
+ }
+ 
+ #endif
 --- a/psymodel.c
 +++ b/psymodel.c
 @@ -925,7 +925,8 @@
@@ -678,7 +735,17 @@
  #include "l3side.h"
  #include "id3tag.h"
  #include "lame_global_flags.h"
-@@ -778,12 +779,14 @@
+@@ -310,7 +311,9 @@
+ /* The frames of 1152 samples, the longest frame, that mfbuf holds beyond
+    MFSIZE: the samples in use move down to its start only when the next frame
+    would not fit behind them. */
++#ifndef MFBUF_SLIDE_FRAMES
+ #define MFBUF_SLIDE_FRAMES 4
++#endif
+ #define MFBUF_SIZE  ( MFSIZE + MFBUF_SLIDE_FRAMES*1152 )
+         sample_t mfbuf[2][MFBUF_SIZE];
+ 
+@@ -778,12 +781,14 @@
  
      extern void lame_report_def(const char* format, va_list args);
      extern void lame_report_fnc(lame_report_function print_f, const char *, ...);

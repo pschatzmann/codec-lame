@@ -185,10 +185,10 @@ quantize_lines_xrpow(unsigned int l, FLOAT istep, const FLOAT * xp, int *pi)
     remaining = l % 2;
     l = l >> 1;
     while (l--) {
-        double  x0 = istep * xp[0];
-        double  x1 = istep * xp[1];
-        double  x2 = istep * xp[2];
-        double  x3 = istep * xp[3];
+        float  x0 = istep * xp[0];
+        float  x1 = istep * xp[1];
+        float  x2 = istep * xp[2];
+        float  x3 = istep * xp[3];
 
         x0 += MAGIC_FLOAT;
         fi[0].f = x0;
@@ -212,8 +212,8 @@ quantize_lines_xrpow(unsigned int l, FLOAT istep, const FLOAT * xp, int *pi)
         xp += 4;
     };
     if (remaining) {
-        double  x0 = istep * xp[0];
-        double  x1 = istep * xp[1];
+        float  x0 = istep * xp[0];
+        float  x1 = istep * xp[1];
 
         x0 += MAGIC_FLOAT;
         fi[0].f = x0;

@@ -282,12 +282,12 @@ static void
 init_mask_add_max_values(void)
 {
 #ifndef NDEBUG
-    FLOAT const _ma_max_i1 = pow(10, (I1LIMIT + 1) / 16.0);
-    FLOAT const _ma_max_i2 = pow(10, (I2LIMIT + 1) / 16.0);
-    FLOAT const _ma_max_m = pow(10, (MLIMIT) / 10.0);
-    assert(fabs(ma_max_i1 - _ma_max_i1) <= FLT_EPSILON);
-    assert(fabs(ma_max_i2 - _ma_max_i2) <= FLT_EPSILON);
-    assert(fabs(ma_max_m  - _ma_max_m ) <= FLT_EPSILON);
+    FLOAT const _ma_max_i1 = powf(10, (I1LIMIT + 1) / 16.0);
+    FLOAT const _ma_max_i2 = powf(10, (I2LIMIT + 1) / 16.0);
+    FLOAT const _ma_max_m = powf(10, (MLIMIT) / 10.0);
+    assert(fabsf(ma_max_i1 - _ma_max_i1) <= FLT_EPSILON);
+    assert(fabsf(ma_max_i2 - _ma_max_i2) <= FLT_EPSILON);
+    assert(fabsf(ma_max_m  - _ma_max_m ) <= FLT_EPSILON);
 #endif
 }
 
@@ -990,8 +990,8 @@ vbrpsy_attack_detection(lame_internal_flags * gfc, const sample_t * const buffer
             FLOAT const *const pfe = pf + SAMPLES_PER_GRANULE / 9;
             FLOAT   p = 1.;
             for (; pf < pfe; pf++)
-                if (p < fabs(*pf))
-                    p = fabs(*pf);
+                if (p < fabsf(*pf))
+                    p = fabsf(*pf);
             psv->last_en_subshort[chn][i] = en_subshort[i + 3] = p;
             en_short[1 + i / 3] += p;
             if (p > en_subshort[i + 3 - 2]) {
@@ -1808,12 +1808,12 @@ s3_func(FLOAT bark)
     else
         x = 0.0;
     tempx += 0.474;
-    tempy = 15.811389 + 7.5 * tempx - 17.5 * sqrt(1.0 + tempx * tempx);
+    tempy = 15.811389 + 7.5 * tempx - 17.5 * sqrtf(1.0 + tempx * tempx);
 
     if (tempy <= -60.0)
         return 0.0;
 
-    tempx = exp((x + tempy) * LN_TO_LOG10);
+    tempx = expf((x + tempy) * LN_TO_LOG10);
 
     /* Normalization.  The spreading function should be normalized so that:
        +inf
@@ -1834,14 +1834,14 @@ s3_func(FLOAT bark)
  * it is a curve fitted to a published plot, without naming the source.
  */
 static  FLOAT
-stereo_demask(double f)
+stereo_demask(float f)
 {
     /* setup stereo demasking thresholds */
     /* formula reverse enginerred from plot in paper */
-    double  arg = freq2bark(f);
+    float  arg = freq2bark(f);
     arg = (Min(arg, 15.5) / 15.5);
 
-    return pow(10.0, 1.25 * (1 - cos(PI * arg)) - 2.5);
+    return powf(10.0, 1.25 * (1 - cosf(PI * arg)) - 2.5);
 }
 
 /**
@@ -1914,10 +1914,10 @@ init_numline(PsyConst_CB2SB_t * gd, FLOAT sfreq, int fft_size,
         int     start = scalepos[sfb];
         int     end = scalepos[sfb + 1];
 
-        i1 = floor(.5 + deltafreq * (start - .5));
+        i1 = floorf(.5 + deltafreq * (start - .5));
         if (i1 < 0)
             i1 = 0;
-        i2 = floor(.5 + deltafreq * (end - .5));
+        i2 = floorf(.5 + deltafreq * (end - .5));
 
         if (i2 > fft_size / 2)
             i2 = fft_size / 2;
@@ -2044,17 +2044,17 @@ init_s3_values(FLOAT ** p, int (*s3ind)[2], int npart,
  * \param numlines  the number of lines of the partition.
  * \return the threshold, in FFT energy units.
  */
-static double
+static float
 partition_ath(SessionConfig_t const *cfg, FLOAT sfreq, int blksize, int first, int numlines)
 {
-    double  x = FLOAT_MAX;
+    float  x = FLOAT_MAX;
     int     k;
 
     for (k = 0; k < numlines; k++) {
         FLOAT const freq = sfreq * (first + k) / (1000.0 * blksize);
         FLOAT   level;
         level = ATHformula(cfg, freq * 1000) - 20; /* scale to FFT units; returned value is in dB */
-        level = pow(10., 0.1 * level); /* convert from dB -> energy */
+        level = powf(10., 0.1 * level); /* convert from dB -> energy */
         level *= numlines;
         if (x > level)
             x = level;
@@ -2075,10 +2075,10 @@ partition_ath(SessionConfig_t const *cfg, FLOAT sfreq, int blksize, int first, i
  * \param bvl_b  the Bark value where the line ends.
  * \return the ratio, in dB.
  */
-static double
+static float
 snr_between(FLOAT bval, FLOAT snr_a, FLOAT snr_b, FLOAT bvl_a, FLOAT bvl_b)
 {
-    double  snr = snr_a;
+    float  snr = snr_a;
 
     if (bval >= bvl_a) {
         snr = snr_b * (bval - bvl_a) / (bvl_b - bvl_a)
@@ -2229,8 +2229,8 @@ psymodel_init(lame_global_flags const *gfp)
 
     /* compute the spreading function */
     for (i = 0; i < gd->l.npart; i++) {
-        double const snr = snr_between(bval[i], snr_l_a, snr_l_b, bvl_a, bvl_b);
-        norm[i] = pow(10.0, snr / 10.0);
+        float const snr = snr_between(bval[i], snr_l_a, snr_l_b, bvl_a, bvl_b);
+        norm[i] = powf(10.0, snr / 10.0);
     }
     i = init_s3_values(&gd->l.s3, gd->l.s3ind, gd->l.npart, bval, bval_width, norm);
     if (i)
@@ -2239,7 +2239,7 @@ psymodel_init(lame_global_flags const *gfp)
     /* compute long block specific values, ATH and MINVAL */
     j = 0;
     for (i = 0; i < gd->l.npart; i++) {
-        double  x;
+        float  x;
 
         /* ATH */
         gfc->ATH->cb_l[i] = partition_ath(cfg, sfreq, BLKSIZE, j, gd->l.numlines[i]);
@@ -2263,7 +2263,7 @@ psymodel_init(lame_global_flags const *gfp)
             x = 30;
         }
         x -= 8.;
-        gd->l.minval[i] = pow(10.0, x / 10.) * gd->l.numlines[i];
+        gd->l.minval[i] = powf(10.0, x / 10.) * gd->l.numlines[i];
     }
 
     /************************************************************************
@@ -2276,9 +2276,9 @@ psymodel_init(lame_global_flags const *gfp)
     /* SNR formula. short block is normalized by SNR. is it still right ? */
     j = 0;
     for (i = 0; i < gd->s.npart; i++) {
-        double  x;
-        double const snr = snr_between(bval[i], snr_s_a, snr_s_b, bvl_a, bvl_b);
-        norm[i] = pow(10.0, snr / 10.0);
+        float  x;
+        float const snr = snr_between(bval[i], snr_s_a, snr_s_b, bvl_a, bvl_b);
+        norm[i] = powf(10.0, snr / 10.0);
 
         /* ATH */
         gfc->ATH->cb_s[i] = partition_ath(cfg, sfreq, BLKSIZE_s, j, gd->s.numlines[i]);
@@ -2289,10 +2289,10 @@ psymodel_init(lame_global_flags const *gfp)
            this is an ISO MPEG1 thing, dont know if it is really needed */
         x = 7.0 * (bval[i] / xbv - 1.0);
         if (bval[i] > xbv) {
-            x *= 1 + log(1 + x) * 3.1;
+            x *= 1 + logf(1 + x) * 3.1;
         }
         if (bval[i] < xbv) {
-            x *= 1 + log(1 - x) * 2.3;
+            x *= 1 + logf(1 - x) * 2.3;
         }
         if (x > 6) {
             x = 30;
@@ -2304,7 +2304,7 @@ psymodel_init(lame_global_flags const *gfp)
             x = 30;
         }
         x -= 8;
-        gd->s.minval[i] = pow(10.0, x / 10) * gd->s.numlines[i];
+        gd->s.minval[i] = powf(10.0, x / 10) * gd->s.numlines[i];
     }
 
     i = init_s3_values(&gd->s.s3, gd->s.s3ind, gd->s.npart, bval, bval_width, norm);
@@ -2316,14 +2316,14 @@ psymodel_init(lame_global_flags const *gfp)
     init_fft(gfc);
 
     /* setup temporal masking */
-    gd->decay = exp(-1.0 * LOG10 / (temporalmask_sustain_sec * sfreq / 192.0));
+    gd->decay = expf(-1.0 * LOG10 / (temporalmask_sustain_sec * sfreq / 192.0));
 
     {
         FLOAT   msfix;
         msfix = NS_MSFIX;
         if (cfg->use_safe_joint_stereo)
             msfix = 1.0;
-        if (fabs(cfg->msfix) > 0.0)
+        if (fabsf(cfg->msfix) > 0.0)
             msfix = cfg->msfix;
         cfg->msfix = msfix;
 
@@ -2338,8 +2338,8 @@ psymodel_init(lame_global_flags const *gfp)
     /*  prepare for ATH auto adjustment:
      *  we want to decrease the ATH by 12 dB per second
      */
-#define  frame_duration ((double) SAMPLES_PER_GRANULE * cfg->mode_gr / sfreq)
-    gfc->ATH->decay = pow(10., -12. / 10. * frame_duration);
+#define  frame_duration ((float) SAMPLES_PER_GRANULE * cfg->mode_gr / sfreq)
+    gfc->ATH->decay = powf(10., -12. / 10. * frame_duration);
     gfc->ATH->adjust_factor = 0.01; /* minimum, for leading low loudness */
     gfc->ATH->adjust_limit = 1.0; /* on lead, allow adjust up to maximum */
 #undef  frame_duration
@@ -2357,7 +2357,7 @@ psymodel_init(lame_global_flags const *gfp)
             /* convert ATH dB to relative power (not dB) */
             /*  to determine eql_w */
             freq += freq_inc;
-            gfc->ATH->eql_w[i] = 1. / pow(10, ATHformula(cfg, freq) / 10);
+            gfc->ATH->eql_w[i] = 1. / powf(10, ATHformula(cfg, freq) / 10);
             eql_balance += gfc->ATH->eql_w[i];
         }
         eql_balance = 1.0 / eql_balance;

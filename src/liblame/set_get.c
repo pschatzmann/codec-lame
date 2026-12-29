@@ -3812,7 +3812,7 @@ lame_get_totalframes(const lame_global_flags * gfp)
             /* estimate based on user set num_samples: */
             if (cfg->samplerate_in != cfg->samplerate_out) {
                 /* resampling, estimate new samples_to_encode */
-                double resampled_samples_to_encode = 0.0, frames_f = 0.0;
+                float resampled_samples_to_encode = 0.0, frames_f = 0.0;
                 if (cfg->samplerate_in > 0) {
                     resampled_samples_to_encode = pcm_samples_to_encode;
                     resampled_samples_to_encode *= cfg->samplerate_out;
@@ -3820,12 +3820,12 @@ lame_get_totalframes(const lame_global_flags * gfp)
                 }
                 if (resampled_samples_to_encode <= 0.0)
                     return 0; /* unlikely to happen, so what, no estimate! */
-                frames_f = floor(resampled_samples_to_encode / pcm_samples_per_frame);
+                frames_f = floorf(resampled_samples_to_encode / pcm_samples_per_frame);
                 if (frames_f >= (INT_MAX-2))
                     return 0; /* overflow, happens eventually, no estimate! */
                 frames = frames_f;
                 resampled_samples_to_encode -= frames * pcm_samples_per_frame;
-                pcm_samples_to_encode = ceil(resampled_samples_to_encode);
+                pcm_samples_to_encode = ceilf(resampled_samples_to_encode);
             }
             else {
                 if (pcm_samples_to_encode / pcm_samples_per_frame >= (unsigned long)(INT_MAX-2))
@@ -4287,7 +4287,7 @@ lame_set_tune(lame_global_flags * gfp, float val)
         caller cannot tell that the setting was not stored.
 */
 void
-lame_set_msfix(lame_global_flags * gfp, double msfix)
+lame_set_msfix(lame_global_flags * gfp, float msfix)
 {
     if (is_lame_global_flags_valid(gfp) && double_is_finite(msfix)) {
         /* default = 0 */
@@ -4376,7 +4376,7 @@ calc_maximum_input_samples_for_buffer_size(lame_internal_flags const* gfc, size_
            next call, which then returns that input's output as well - the
            filter length times the rate ratio, in samples. */
         size_t const held = cfg->samplerate_in == cfg->samplerate_out ? 0
-            : (size_t) ((RESAMPLE_HELD_INPUT * (double) cfg->samplerate_out / cfg->samplerate_in
+            : (size_t) ((RESAMPLE_HELD_INPUT * (float) cfg->samplerate_out / cfg->samplerate_in
                          + pcm_samples_per_frame - 1) / pcm_samples_per_frame);
         size_t const reserve = 1 + held;
         size_t const frames = whole > reserve ? whole - reserve : 0;
@@ -4386,9 +4386,9 @@ calc_maximum_input_samples_for_buffer_size(lame_internal_flags const* gfc, size_
         frames_per_buffer = frames > (size_t) INT_MAX ? INT_MAX : (int) frames;
     }
     {
-        double const ratio = (double) cfg->samplerate_in / cfg->samplerate_out;
-        double const samples = (double) pcm_samples_per_frame * frames_per_buffer * ratio;
-        input_samples_per_buffer = samples >= (double) INT_MAX ? INT_MAX : (int) samples;
+        float const ratio = (float) cfg->samplerate_in / cfg->samplerate_out;
+        float const samples = (float) pcm_samples_per_frame * frames_per_buffer * ratio;
+        input_samples_per_buffer = samples >= (float) INT_MAX ? INT_MAX : (int) samples;
     }
     return input_samples_per_buffer;
 }

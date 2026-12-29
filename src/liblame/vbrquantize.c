@@ -82,7 +82,7 @@ typedef VOLATILE union {
 
 
 #if TAKEHIRO_IEEE754_HACK
-#define DOUBLEX double
+#define DOUBLEX float
 #else
 #define DOUBLEX FLOAT
 #endif
@@ -1523,7 +1523,7 @@ plan_budgets(vbr_budget_t * bud, int ngr, int nch)
             float   f[2] = {0.0f, 0.0f}, s = 0.0f;
             for (ch = 0; ch < nch; ++ch) {
                 if (bud->max_ch[gr][ch] > 0) {
-                    f[ch] = sqrt(sqrt(bud->max_ch[gr][ch]));
+                    f[ch] = sqrtf(sqrtf(bud->max_ch[gr][ch]));
                     s += f[ch];
                 }
                 else {
@@ -1552,7 +1552,7 @@ plan_budgets(vbr_budget_t * bud, int ngr, int nch)
             float   f[2] = {0.0f, 0.0f}, s = 0.0f;
             for (gr = 0; gr < ngr; ++gr) {
                 if (bud->max_gr[gr] > 0) {
-                    f[gr] = sqrt(bud->max_gr[gr]);
+                    f[gr] = sqrtf(bud->max_gr[gr]);
                     s += f[gr];
                 }
                 else {
@@ -1573,7 +1573,7 @@ plan_budgets(vbr_budget_t * bud, int ngr, int nch)
             float   f[2] = {0.0f, 0.0f}, s = 0.0f;
             for (ch = 0; ch < nch; ++ch) {
                 if (bud->max_ch[gr][ch] > 0) {
-                    f[ch] = sqrt(bud->max_ch[gr][ch]);
+                    f[ch] = sqrtf(bud->max_ch[gr][ch]);
                     s += f[ch];
                 }
                 else {

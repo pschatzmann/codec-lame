@@ -74,9 +74,9 @@ The following values were measured on an ESP32-D0WD (240 MHz) with PSRAM, using 
 
 #### Memory
 
-The encoder needs about **374 KB** of heap (internal RAM and PSRAM together) for mono and stereo and for all bitrate modes. Its biggest parts are the encoder state (135 KB), the ReplayGain data (85 KB), the quantization tables (68 KB) and the 32 KB which replace big local variables. In addition, buffers are allocated which grow with the number of samples that you pass in one call.
+The encoder needs about **250 KB** of heap for mono and stereo and for all bitrate modes. Its biggest parts are the encoder state (100 KB), the quantization tables (68 KB) and the 32 KB which replace big local variables. ReplayGain analysis (`lame_set_findReplayGain()`) needs 85 KB more. In addition, buffers are allocated which grow with the number of samples that you pass in one call.
 
-On the ESP32 and on RP2350 boards, allocations above 1024 bytes use PSRAM if it is available and activated in the board settings. PSRAM is slower than the internal RAM.
+On the ESP32 and on RP2350 boards, allocations above 1024 bytes use PSRAM if it is available and activated in the board settings. PSRAM is much slower than the internal RAM: therefore the encoder state and the 32 KB block are kept in the internal RAM (about **133 KB** internal RAM and 116 KB PSRAM), as long as 64 KB of internal RAM remain free for your application (`LAME_INTERNAL_RAM_RESERVE`). Otherwise they go to PSRAM as well.
 
 | Board | Works? |
 |---|---|
@@ -87,31 +87,33 @@ On the ESP32 and on RP2350 boards, allocations above 1024 bytes use PSRAM if it 
 
 #### Stack
 
-The encoder needs about **4.8 KB** of stack, in all bitrate modes and at all quality levels, including `lame_encode_flush()`. It therefore works in the Arduino loop task of the ESP32 with its default of 8 KB: you do not need `SET_LOOP_TASK_STACK_SIZE`. In the test sketch, with arduino-audio-tools, 1.8 KB of the loop stack remained free. If your own code needs a lot of stack, increase it.
+The encoder needs about **4.8 KB** of stack, in all bitrate modes and at all quality levels, including `lame_encode_flush()`. It therefore works in the Arduino loop task of the ESP32 with its default of 8 KB: you do not need `SET_LOOP_TASK_STACK_SIZE`. In the test sketch, with arduino-audio-tools, 1.9 KB of the loop stack remained free. If your own code needs a lot of stack, increase it.
 
 This is possible because big local variables are kept on the heap (see `USE_STACK_HACK` in [config.h](src/liblame/config.h)). This memory is shared, so **do not run two encoders at the same time** in different tasks or cores.
 
 #### Performance
 
-Speed as a multiple of real time (values below 1.0 are too slow for live encoding), measured with a sine wave mixed with noise, at the default quality 7:
+Speed as a multiple of real time (values below 1.0 are too slow for live encoding), measured with 3 seconds of music at the default quality 7:
 
 | Mode | 16 kHz mono | 44.1 kHz stereo |
 |---|---|---|
-| VBR (default) | 2.7 | 0.75 |
-| CBR | 3.0 | 0.72 |
-| ABR | 2.6 | 0.72 |
-| Old VBR (`vbr_rh`) | 1.6 | 0.50 |
+| VBR (default) | 9.2 | 1.75 |
+| CBR | 10.0 | 1.73 |
+| ABR | 8.7 | 1.73 |
+| Old VBR (`vbr_rh`) | 3.7 | 0.76 |
 
 The quality has an influence as well (44.1 kHz stereo; 0 is the best quality, 9 the worst):
 
 | Mode | 0 | 2 | 5 | 9 |
 |---|---|---|---|---|
-| VBR (default) | 0.67 | 0.67 | 0.69 | 0.75 |
-| CBR | 0.44 | 0.44 | 0.52 | 0.72 |
-| ABR | 0.51 | 0.51 | 0.58 | 0.72 |
-| Old VBR (`vbr_rh`) | 0.14 | 0.36 | 0.51 | 0.51 |
+| VBR (default) | 1.11 | 1.11 | 1.28 | 1.75 |
+| CBR | 0.96 | 0.96 | 1.20 | 1.73 |
+| ABR | 0.96 | 0.96 | 1.18 | 1.73 |
+| Old VBR (`vbr_rh`) | 0.15 | 0.46 | 0.76 | 0.76 |
 
-So on this board **44.1 kHz stereo can not be encoded in real time**. A pure sine wave is a bit faster (0.78).
+So **44.1 kHz stereo is encoded in real time**, except with the old VBR mode and with CBR or ABR at the best qualities. The plain stereo mode (`lame_set_mode(lame, STEREO)`) is faster than the default joint stereo (2.3 with VBR). If little internal RAM is free, so that the encoder state ends up in PSRAM, the default settings still reach 1.26. The encoding runs on one core: leave some headroom for the rest of your application.
+
+To get this speed, the encoder uses `float` instead of `double` everywhere, since the ESP32 has to emulate `double` in software.
 
 ### Settings
 
@@ -119,8 +121,10 @@ The code was adjusted for microcontrollers: big arrays were moved from the stack
 
 | Setting | Default | Description |
 |---|---|---|
-| `LAME_OPTIMIZE_O2` | 1 | compiles the encoder with `-O2` instead of the `-Os` of Arduino: about 5% faster, about 15 KB more program memory |
+| `LAME_OPTIMIZE_O2` | 1 | compiles the encoder with `-O2` instead of the `-Os` of Arduino: faster, about 15 KB more program memory |
 | `ESP_PSRAM_ENABLE_LIMIT` | 1024 | allocations above this size use PSRAM; 0 deactivates the use of PSRAM |
+| `LAME_INTERNAL_RAM_RESERVE` | 64 KB | the most used data stays in the internal RAM, if this much of it remains free; -1 puts it into PSRAM |
+| `MFBUF_SLIDE_FRAMES` | 0 | size of the sample buffer beyond the minimum (LAME uses 4, which needs 37 KB more) |
 | `USE_STACK_HACK` | 1 | keeps big local variables on the heap instead of the stack |
 | `STACKHACK_SIZE` | 32 KB | memory which is reserved for these variables |
 | `USE_FAST_LOG` | 1 | uses a fast logarithm approximation |
@@ -137,7 +141,7 @@ The files in [src/liblame](src/liblame) are generated from the upstream release 
 tools/build_library.py
 ```
 
-This downloads the release into `original/` and applies [tools/patches/arduino.patch](tools/patches/arduino.patch). Only `config.h`, `log.h`, `log.c` and `stackhack.h` are maintained by hand. If you change one of the generated files, record it in the patch with `tools/build_library.py --save-patch`.
+This downloads the release into `original/` and applies [tools/patches/arduino.patch](tools/patches/arduino.patch). The script also replaces `double` with `float`. Only `config.h`, `log.h`, `log.c` and `stackhack.h` are maintained by hand. If you change one of the generated files, record it in the patch with `tools/build_library.py --save-patch`.
 
 ### Tests
 

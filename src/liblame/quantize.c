@@ -74,9 +74,9 @@ init_xrpow_core_c(gr_info * const cod_info, FLOAT xrpow[SAMPLES_PER_GRANULE], in
     FLOAT   tmp;
     *sum = 0;
     for (i = 0; i <= upper; ++i) {
-        tmp = fabs(cod_info->granule.xr[i]);
+        tmp = fabsf(cod_info->granule.xr[i]);
         *sum += tmp;
-        xrpow[i] = sqrt(tmp * sqrt(tmp));
+        xrpow[i] = sqrtf(tmp * sqrtf(tmp));
 
         if (xrpow[i] > cod_info->quant.xrpow_max)
             cod_info->quant.xrpow_max = xrpow[i];
@@ -170,7 +170,7 @@ psfb21_analogsilence(lame_internal_flags const *gfc, gr_info * const cod_info)
                 ath21 *= gfc->sv_qnt.longfact[21];
 
             for (j = end - 1; j >= start; j--) {
-                if (fabs(xr[j]) < ath21)
+                if (fabsf(xr[j]) < ath21)
                     xr[j] = 0;
                 else {
                     stop = 1;
@@ -200,7 +200,7 @@ psfb21_analogsilence(lame_internal_flags const *gfc, gr_info * const cod_info)
                     ath12 *= gfc->sv_qnt.shortfact[12];
 
                 for (j = end - 1; j >= start; j--) {
-                    if (fabs(xr[j]) < ath12)
+                    if (fabsf(xr[j]) < ath12)
                         xr[j] = 0;
                     else {
                         stop = 1;
@@ -464,7 +464,7 @@ trancate_smallspectrums(lame_internal_flags const *gfc,
     for (j = 0; j < SAMPLES_PER_GRANULE; j++) {
         FLOAT   xr = 0.0;
         if (gi->quant.l3_enc[j] != 0)
-            xr = fabs(gi->granule.xr[j]);
+            xr = fabsf(gi->granule.xr[j]);
         work[j] = xr;
     }
 
@@ -507,7 +507,7 @@ trancate_smallspectrums(lame_internal_flags const *gfc,
             continue;
 
         do {
-            if (fabs(gi->granule.xr[j - width]) <= trancateThreshold)
+            if (fabsf(gi->granule.xr[j - width]) <= trancateThreshold)
                 gi->quant.l3_enc[j - width] = 0;
         } while (--width > 0);
     } while (++sfb < gi->granule.psymax);
@@ -555,17 +555,17 @@ loop_break(const gr_info * const cod_info)
  *
  *************************************************************************/
 
-static double
-penalties(double noise)
+static float
+penalties(float noise)
 {
     return FAST_LOG10(0.368 + 0.632 * noise * noise * noise);
 }
 
-static double
+static float
 get_klemm_noise(const FLOAT * distort, const gr_info * const gi)
 {
     int     sfb;
-    double  klemm_noise = 1E-37;
+    float  klemm_noise = 1E-37;
     for (sfb = 0; sfb < gi->granule.psymax; sfb++)
         klemm_noise += penalties(distort[sfb]);
 
@@ -763,7 +763,7 @@ amp_scalefac_bands(lame_internal_flags * gfc,
     case NS_AMP_HALF_DB:
         /* amplify bands within 50% of max (on db scale) */
         if (trigger > 1.0)
-            trigger = pow(trigger, .5);
+            trigger = powf(trigger, .5);
         else
             trigger *= .95;
         break;
@@ -1419,7 +1419,7 @@ set_masking_lower(lame_internal_flags * gfc, gr_info const *cod_info, FLOAT adju
     else {
         masking_lower_db = gfc->sv_qnt.mask_adjust_short - adjust;
     }
-    gfc->sv_qnt.masking_lower = pow(10.0, masking_lower_db * 0.1);
+    gfc->sv_qnt.masking_lower = powf(10.0, masking_lower_db * 0.1);
 }
 
 /**
@@ -1477,10 +1477,10 @@ VBR_old_prepare(lame_internal_flags * gfc,
             gr_info *const cod_info = &gfc->l3_side.tt[gr][ch];
 
             if (cod_info->granule.block_type != SHORT_TYPE) { /* NORM, START or STOP type */
-                adjust = 1.28 / (1 + exp(3.5 - pe[gr][ch] / 300.)) - 0.05;
+                adjust = 1.28 / (1 + expf(3.5 - pe[gr][ch] / 300.)) - 0.05;
             }
             else {
-                adjust = 2.56 / (1 + exp(3.5 - pe[gr][ch] / 300.)) - 0.14;
+                adjust = 2.56 / (1 + expf(3.5 - pe[gr][ch] / 300.)) - 0.14;
             }
             set_masking_lower(gfc, cod_info, adjust);
 
@@ -1677,7 +1677,7 @@ VBR_new_prepare(lame_internal_flags * gfc,
         for (ch = 0; ch < cfg->channels_out; ++ch) {
             gr_info *const cod_info = &gfc->l3_side.tt[gr][ch];
 
-            gfc->sv_qnt.masking_lower = pow(10.0, gfc->sv_qnt.mask_adjust * 0.1);
+            gfc->sv_qnt.masking_lower = powf(10.0, gfc->sv_qnt.mask_adjust * 0.1);
 
             init_outer_loop(gfc, cod_info);
             if (0 != calc_xmin(gfc, &ratio[gr][ch], cod_info, l3_xmin[gr][ch]))

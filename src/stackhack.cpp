@@ -18,7 +18,7 @@ class VariableStack {
  public:
   void setup(int size) {
     if (users++ > 0) return;
-    current_data = start_data = (uint8_t*)debug_calloc(1, size);
+    current_data = start_data = (uint8_t*)lame_fast_calloc(1, size);
     end_data = start_data + size;
     assert(current_data != nullptr);
   }
