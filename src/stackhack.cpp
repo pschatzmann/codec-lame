@@ -1,8 +1,11 @@
 #include "liblame/config.h"
 #include "liblame/stackhack.h"
 #include "liblame/log.h"
+#include "liblame/lame.h"
+#include "stdlib.h"
 #include "assert.h"
 #include "stack"
+#include "stddef.h"
 #include "stdint.h"
 #include "string.h"
 
@@ -13,21 +16,25 @@
  */
 class VariableStack {
  public:
-  void setup(int size) { 
-    current_data = start_data = new uint8_t[size]; 
+  void setup(int size) {
+    if (users++ > 0) return;
+    current_data = start_data = (uint8_t*)debug_calloc(1, size);
     end_data = start_data + size;
     assert(current_data != nullptr);
   }
 
   void end() {
-    delete[] start_data;
+    if (users == 0 || --users > 0) return;
+    ::free(start_data);
     start_data = end_data = current_data = nullptr;
   }
 
   void* allocate(int size) {
+    // keep the results aligned
+    size = (size + alignof(max_align_t) - 1) & ~(alignof(max_align_t) - 1);
     void* result = current_data;
     current_data += size;
-    if (current_data >= end_data) {
+    if (current_data > end_data) {
       // increase STACKHACK_SIZE
       lame_msgf(NULL,"stack-size: %d / requested %d", static_cast<int>(current_data - start_data), static_cast<int>(size));
       assert(false);
@@ -49,6 +56,7 @@ class VariableStack {
   uint8_t* start_data;
   uint8_t* end_data;
   uint8_t* current_data;
+  int users = 0;
 };
 
 VariableStack variable_stack;

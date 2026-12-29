@@ -3,6 +3,7 @@
 #include "lame_log.h"
 #include "liblame/lame.h"
 #include <stdint.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 namespace liblame {
@@ -11,7 +12,7 @@ typedef void (*MP3CallbackFDK)(uint8_t *mp3_data, size_t len);
 /**
  * @brief LAME parameters
  * @author Phil Schatzmann
- * @copyright GPLv3
+ * @copyright LGPL-2.0-or-later
  */
 struct AudioInfo {
   AudioInfo() = default;
@@ -27,7 +28,7 @@ struct AudioInfo {
  * @brief Encodes PCM data to the MP3 format and writes the result to a stream
  * or provides it via a callback
  * @author Phil Schatzmann
- * @copyright GPLv3
+ * @copyright LGPL-2.0-or-later
  */
 class MP3EncoderLAME {
 
@@ -70,9 +71,9 @@ public:
     end();
     // release buffers
     if (convert_buffer != nullptr)
-      delete[] convert_buffer;
+      free(convert_buffer);
     if (mp3_buffer != nullptr)
-      delete[] mp3_buffer;
+      free(mp3_buffer);
   }
 
   /**
@@ -169,7 +170,7 @@ public:
   operator bool() { return active; }
 
 protected:
-  bool active;
+  bool active = false;
   MP3CallbackFDK MP3Callback = nullptr;
   AudioInfo info;
   // lame
@@ -182,25 +183,25 @@ protected:
   int convert_buffer_size = 0;
 
 #ifdef ARDUINO
-  Print *out;
+  Print *out = nullptr;
 #endif
 
   bool setupOutputBuffer(int size) {
     if (size > mp3_buffer_size) {
       LOG_LAME(LAMEDebug, __FUNCTION__);
       if (mp3_buffer != nullptr)
-        delete[] mp3_buffer;
-      mp3_buffer = new uint8_t[size];
-      mp3_buffer_size = size;
+        free(mp3_buffer);
+      mp3_buffer = (uint8_t *)debug_calloc(1, size);
+      mp3_buffer_size = mp3_buffer != nullptr ? size : 0;
     }
     return mp3_buffer != nullptr;
   }
 
   bool setup() {
     LOG_LAME(LAMEDebug, __FUNCTION__);
-    if (lame==nullptr){
-      lame = lame_init();
-    }
+    // an initialized encoder can not be configured again: start a new one
+    end();
+    lame = lame_init();
     if (lame == nullptr) {
       LOG_LAME(LAMEError, "lame_init failed");
       return false;
@@ -240,10 +241,10 @@ protected:
     int samples = bytes / bytes_per_sample;
     if (convert_buffer == nullptr || samples > convert_buffer_size) {
       if (convert_buffer != nullptr) {
-        delete[] convert_buffer;
+        free(convert_buffer);
       }
-      convert_buffer = new short[samples];
-      convert_buffer_size = samples;
+      convert_buffer = (short *)debug_calloc(samples, sizeof(short));
+      convert_buffer_size = convert_buffer != nullptr ? samples : 0;
     }
 
     if (convert_buffer == nullptr) {

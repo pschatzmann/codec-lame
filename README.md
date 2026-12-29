@@ -55,8 +55,7 @@ In Arduino, you can download the library as zip and call include Library -> zip 
 
 ```bash
 cd  ~/Documents/Arduino/libraries
-git clone pschatzmann/codec-lame.git
-
+git clone https://github.com/pschatzmann/codec-lame.git
 ```
 
 This project can also be built and executed on your desktop with cmake:
@@ -69,6 +68,89 @@ cmake ..
 make
 ```
 
+### Memory, Stack and Performance
+
+The following values were measured on an ESP32-D0WD (240 MHz) with PSRAM, using arduino-esp32 4.0.0 and LAME quality 7.
+
+#### Memory
+
+The encoder needs about **374 KB** of heap (internal RAM and PSRAM together) for mono and stereo and for all bitrate modes. Its biggest parts are the encoder state (135 KB), the ReplayGain data (85 KB), the quantization tables (68 KB) and the 32 KB which replace big local variables. In addition, buffers are allocated which grow with the number of samples that you pass in one call.
+
+On the ESP32 and on RP2350 boards, allocations above 1024 bytes use PSRAM if it is available and activated in the board settings. PSRAM is slower than the internal RAM.
+
+| Board | Works? |
+|---|---|
+| ESP32 with PSRAM | yes |
+| ESP32 without PSRAM | no |
+| RP2040 (Pico, 264 KB RAM) | no: not enough RAM |
+| RP2350 (Pico 2) | not tested on hardware |
+
+#### Stack
+
+The encoder needs about **4.8 KB** of stack, in all bitrate modes and at all quality levels, including `lame_encode_flush()`. It therefore works in the Arduino loop task of the ESP32 with its default of 8 KB: you do not need `SET_LOOP_TASK_STACK_SIZE`. In the test sketch, with arduino-audio-tools, 1.8 KB of the loop stack remained free. If your own code needs a lot of stack, increase it.
+
+This is possible because big local variables are kept on the heap (see `USE_STACK_HACK` in [config.h](src/liblame/config.h)). This memory is shared, so **do not run two encoders at the same time** in different tasks or cores.
+
+#### Performance
+
+Speed as a multiple of real time (values below 1.0 are too slow for live encoding), measured with a sine wave mixed with noise, at the default quality 7:
+
+| Mode | 16 kHz mono | 44.1 kHz stereo |
+|---|---|---|
+| VBR (default) | 2.7 | 0.75 |
+| CBR | 3.0 | 0.72 |
+| ABR | 2.6 | 0.72 |
+| Old VBR (`vbr_rh`) | 1.6 | 0.50 |
+
+The quality has an influence as well (44.1 kHz stereo; 0 is the best quality, 9 the worst):
+
+| Mode | 0 | 2 | 5 | 9 |
+|---|---|---|---|---|
+| VBR (default) | 0.67 | 0.67 | 0.69 | 0.75 |
+| CBR | 0.44 | 0.44 | 0.52 | 0.72 |
+| ABR | 0.51 | 0.51 | 0.58 | 0.72 |
+| Old VBR (`vbr_rh`) | 0.14 | 0.36 | 0.51 | 0.51 |
+
+So on this board **44.1 kHz stereo can not be encoded in real time**. A pure sine wave is a bit faster (0.78).
+
+### Settings
+
+The code was adjusted for microcontrollers: big arrays were moved from the stack and from static memory to the heap. You can change the following settings in [config.h](src/liblame/config.h) or with compiler defines:
+
+| Setting | Default | Description |
+|---|---|---|
+| `LAME_OPTIMIZE_O2` | 1 | compiles the encoder with `-O2` instead of the `-Os` of Arduino: about 5% faster, about 15 KB more program memory |
+| `ESP_PSRAM_ENABLE_LIMIT` | 1024 | allocations above this size use PSRAM; 0 deactivates the use of PSRAM |
+| `USE_STACK_HACK` | 1 | keeps big local variables on the heap instead of the stack |
+| `STACKHACK_SIZE` | 32 KB | memory which is reserved for these variables |
+| `USE_FAST_LOG` | 1 | uses a fast logarithm approximation |
+| `USE_FAST_LOG_CONST` | 1 | uses a precalculated table for it, which ends up in flash memory |
+| `USE_LOGGING_HACK` | 1 | logging without variable argument functions |
+| `USE_DEBUG` | 0 | prints debug messages |
+| `USE_DEBUG_ALLOC` | 0 | prints the memory allocations |
+
+### Updating LAME
+
+The files in [src/liblame](src/liblame) are generated from the upstream release (currently LAME 4.1) by
+
+```bash
+tools/build_library.py
+```
+
+This downloads the release into `original/` and applies [tools/patches/arduino.patch](tools/patches/arduino.patch). Only `config.h`, `log.h`, `log.c` and `stackhack.h` are maintained by hand. If you change one of the generated files, record it in the patch with `tools/build_library.py --save-patch`.
+
+### Tests
+
+```bash
+tests/run_tests.py
+```
+
+With an ESP32 with PSRAM connected, you can also run a test which uses [arduino-audio-tools](https://github.com/pschatzmann/arduino-audio-tools). It replaces the firmware on the board:
+
+```bash
+tests/esp32/run_esp32.py --port /dev/ttyUSB0
+```
+
 ### Documentation
 
 - The [Class Documentation can be found here](https://pschatzmann.github.io/codec-lame/html/annotated.html)
@@ -78,49 +160,6 @@ make
 I recommend to use this library together with my [Arduino Audio Tools](https://github.com/pschatzmann/arduino-audio-tools). 
 This is just one of many __codecs__ that I have collected so far: Further details can be found in the [Encoding and Decoding Wiki](https://github.com/pschatzmann/arduino-audio-tools/wiki/Encoding-and-Decoding-of-Audio) of the Audio Tools.
 
-### Memory/RAM
+## License
 
-This library requires quite a lot of RAM and it should work (on a ESP32) if you just use this decoder w/o any additional functionality that requires additional RAM. If you want to use e.g. WIFI together with this library you might not have enough RAM: Fortunately this library supports PSRAM so if you activate PSRAM you should have more then enough headroom...  
-
-### Changes to the Original Code
-The initial restructured code was working prefectly with my [Arduino Simulator](https://github.com/pschatzmann/Arduino-Emulator) on the desktop, but as soon I as I deployed it on an ESP32 it was crashing because of different reasons:
-
-- The memory structures were partly too big 
-- Long arrays were allocated on the stack
-
-So I needed to adjust the original code quite a bit. You can activate some micro processor specific functionaitly in config.h. 
-
-```C++
-// use dynamically precalculated log table
-#define USE_FAST_LOG 0
-
-// use precalculated log table as const -> in the ESP32 this will end up in flash memory
-#define USE_FAST_LOG_CONST 1
-
-// Avoid big memory allocations in replaygain_data: with PSRAM this can be 0
-#define USE_MEMORY_HACK 1
-
-// If you know the encoder will be used in a single threaded environment, you can use this hack to just
-// recycle the memory. This will prevent memory fragmentation. Only use this if you are sure that the
-// encoder will be called from a single thread.
-#define USE_STACK_HACK_RECYCLE_ALLOCATION_SINGLE_THREADED 1
-
-// If the device is ESP32 and ESP_PSRAM_ENABLE_LIMIT is > 0, then the ESP32 will
-// be configured to use allocate any allocation above ESP_PSRAM_ENABLE_LIMIT using
-// psram, rather than scarce main memory.
-#define ESP_PSRAM_ENABLE_LIMIT 1024
-
-// Not all microcontroller support vararg methods: alternative impelemtation of logging using the preprocessor
-#define USE_LOGGING_HACK 1
-
-// Print debug and trace messages
-#define USE_DEBUG 0
-
-// Print memory allocations and frees
-#define USE_DEBUG_ALLOC 0
-
-// The stack on microcontrollers is very limited - use the heap for big arrays instead of the stack! 
-#define USE_STACK_HACK 1
-```
-
-ESP32 Arduino 2.0.x Releases are using a lot of static memory and you will need to set USE_MEMORY_HACK to 0 to be able to compile this library. 
+LAME and this port, including the Arduino API, are distributed under the LGPL, version 2 or later: see [COPYING](COPYING) and [LICENSE](LICENSE). The authors are listed in [AUTHORS.md](AUTHORS.md).

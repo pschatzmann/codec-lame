@@ -217,3 +217,7 @@ pip-log.txt
 
 # Doxygen
 .DS_Store
+
+# upstream LAME sources (fetched by tools/build_library.py)
+original/
+__pycache__/

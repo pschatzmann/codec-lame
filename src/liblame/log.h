@@ -16,11 +16,12 @@ extern char log_msg[MAX_LOG_LEN];
     #define ERRORF  lame_errorf
     #define MSGF    lame_msgf
 
-    #define lame_errorf(gfc, ...) {  snprintf(log_msg, 512, __VA_ARGS__);  print_log(__FILE__,__LINE__, "Error"); }
-    #define lame_msgf(gfc,  ...)   { snprintf(log_msg, 512, __VA_ARGS__);  print_log(__FILE__,__LINE__, "Info"); }
+    #define lame_log_(level, ...) do { snprintf(log_msg, MAX_LOG_LEN, __VA_ARGS__); print_log(__FILE__, __LINE__, level); } while (0)
+    #define lame_errorf(gfc, ...) lame_log_("Error", __VA_ARGS__)
+    #define lame_msgf(gfc, ...) lame_log_("Info", __VA_ARGS__)
     #if USE_DEBUG
-        #define lame_debugf(gfc, ...) {  snprintf(log_msg, 512, __VA_ARGS__);  print_log(__FILE__,__LINE__, "Debug"); }
+        #define lame_debugf(gfc, ...) lame_log_("Debug", __VA_ARGS__)
     #else
-        #define lame_debugf(gfc, ...) 
+        #define lame_debugf(gfc, ...) do {} while (0)
     #endif
 #endif

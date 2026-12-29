@@ -22,17 +22,21 @@
 #ifndef LAME_MACHINE_H
 #define LAME_MACHINE_H
 
-#include "config.h"
 #include "version.h"
+
+/* Arduino */
+#include "config.h"
+#include "lame.h"
+#if LAME_OPTIMIZE_O2 && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O2")
+#endif
 
 #include <stdio.h>
 #include <assert.h>
 
-#if STDC_HEADERS
+#ifdef STDC_HEADERS
 # include <stdlib.h>
-#if HAVE_STRING_H
 # include <string.h>
-#endif
 #else
 # ifndef HAVE_STRCHR
 #  define strchr index
@@ -52,12 +56,20 @@ char   *strchr(), *strrchr();
 #endif
 #include <limits.h>
 
+/* Mark a function parameter that is intentionally unused (e.g. in a stub
+   implementation or a compile-time-selected code path). Expands to nothing
+   where the compiler has no such attribute, including MSVC. */
+#if defined(__GNUC__) || defined(__clang__)
+# define LAME_UNUSED __attribute__((unused))
+#else
+# define LAME_UNUSED
+#endif
+
 #include <ctype.h>
 
 #ifdef HAVE_ERRNO_H
 # include <errno.h>
 #endif
-
 #ifdef HAVE_FCNTL_H
 # include <fcntl.h>
 #endif
@@ -78,24 +90,9 @@ char   *strchr(), *strrchr();
 # endif
 #endif
 
-#if USE_DMALLOC
+#ifdef WITH_DMALLOC
 #include <dmalloc.h>
 #endif
-
-/*
- * 3 different types of pow() functions:
- *   - table lookup
- *   - pow()
- *   - exp()   on some machines this is claimed to be faster than pow()
- */
-
-#define POW20(x) (assert(0 <= (x+Q_MAX2) && x < Q_MAX), gquantp->pow20[x+Q_MAX2])
-/*#define POW20(x)  pow(2.0,((double)(x)-210)*.25) */
-/*#define POW20(x)  exp( ((double)(x)-210)*(.25*LOG2) ) */
-
-#define IPOW20(x)  (assert(0 <= x && x < Q_MAX), gquantp->ipow20[x])
-/*#define IPOW20(x)  exp( -((double)(x)-210)*.1875*LOG2 ) */
-/*#define IPOW20(x)  pow(2.0,-((double)(x)-210)*.1875) */
 
 /* in case this is used without configure */
 #ifndef inline
@@ -114,6 +111,10 @@ char   *strchr(), *strrchr();
 #if    defined(_MSC_VER)
 # pragma warning( disable : 4244 )
 /*# pragma warning( disable : 4305 ) */
+/* 4100: unreferenced formal parameter. Intentional in stub/compatibility
+   entry points; the GCC/Clang -Wunused-parameter build is where a genuinely
+   unused parameter is caught (see LAME_UNUSED). */
+# pragma warning( disable : 4100 )
 #endif
 
 /*
@@ -126,9 +127,8 @@ char   *strchr(), *strrchr();
  */
 
 #if ( defined(_MSC_VER) || defined(__BORLANDC__) || defined(__MINGW32__) )
-# define WIN32_LEAN_AND_MEAN
-# include <windows.h>
 # include <float.h>
+typedef float FLOAT;
 # define FLOAT_MAX FLT_MAX
 #else
 # ifndef FLOAT
@@ -141,29 +141,19 @@ typedef float FLOAT;
 # endif
 #endif
 
-#ifndef FLOAT8
-typedef double FLOAT8;
-# ifdef DBL_MAX
-#  define FLOAT8_MAX DBL_MAX
-# else
-#  define FLOAT8_MAX 1e99 /* approx */
-# endif
-#else
-# ifdef FLT_MAX
-#  define FLOAT8_MAX FLT_MAX
-# else
-#  define FLOAT8_MAX 1e37 /* approx */
-# endif
-#endif
-
 /* sample_t must be floating point, at least 32 bits */
 typedef FLOAT sample_t;
 
 #define dimension_of(array) (sizeof(array)/sizeof(array[0]))
-#define beyond(array) (array+dimension_of(array))
-#define compiletime_assert(expression) enum{static_assert_##FILE##_##LINE = 1/((expression)?1:0)}
+/* ##-pasting does not expand its operands, so pasting __LINE__ directly would
+ * yield the literal token "__LINE__" instead of the current line number,
+ * making every use in a translation unit collide on the same enum tag. The
+ * extra indirection through compiletime_assert_paste() forces __LINE__ to be
+ * expanded to its numeric value before compiletime_assert_paste2() pastes it. */
+#define compiletime_assert_paste2(a,b) a##b
+#define compiletime_assert_paste(a,b) compiletime_assert_paste2(a,b)
+#define compiletime_assert(expression) enum{compiletime_assert_paste(static_assert_line_,__LINE__) = 1/((expression)?1:0)}
 #define lame_calloc(TYPE, COUNT) ((TYPE*)debug_calloc(COUNT, sizeof(TYPE)))
-#define lame_free(PTR) debug_free(PTR)
 #define multiple_of(CHUNK, COUNT) (\
   ( (COUNT) < 1 || (CHUNK) < 1 || (COUNT) % (CHUNK) == 0 ) \
   ? (COUNT) \
@@ -188,6 +178,53 @@ typedef FLOAT sample_t;
 #  define log10f log10
 #  endif
 #endif
+
+/**
+ *  \internal
+ *  Whether a float is a finite number. An IEEE-754 value is NaN or infinite
+ *  exactly when every exponent bit is set.
+ *
+ *  LAME is built with -ffast-math. With this option, the compiler may assume
+ *  that NaN and infinity never occur, and may remove a test for them. Reading
+ *  the raw bits does not prevent this. The compiler recognizes the integer
+ *  comparison below as a floating-point class test and replaces it with a
+ *  constant, as it does for isfinite() or x!=x. So the value is first stored
+ *  in a volatile object. The compiler may not make assumptions about a
+ *  volatile object.
+ *
+ *  @param x  the value to test.
+ *  @return nonzero when @p x is neither NaN nor an infinity.
+ */
+static inline int
+float_is_finite(float const x)
+{
+    float volatile opaque = x;
+    float   value;
+    uint32_t bits;
+
+    value = opaque;
+    memcpy(&bits, &value, sizeof bits);
+    return ((bits >> 23) & 0xFFu) != 0xFFu;
+}
+
+/**
+ *  \internal
+ *  float_is_finite() for a double.
+ *
+ *  @param x  the value to test.
+ *  @return nonzero when @p x is neither NaN nor an infinity.
+ */
+static inline int
+double_is_finite(double const x)
+{
+    double volatile opaque = x;
+    double  value;
+    uint64_t bits;
+
+    value = opaque;
+    memcpy(&bits, &value, sizeof bits);
+    return ((bits >> 52) & 0x7FFu) != 0x7FFu;
+}
 
 #endif
 

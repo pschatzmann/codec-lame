@@ -1,0 +1,744 @@
+--- a/encoder.c
++++ b/encoder.c
+@@ -214,8 +214,10 @@
+     int     ch, gr;
+ 
+     if (gfc->lame_encode_frame_init == 0) {
+-        sample_t primebuff0[SUBBAND_LOOKBACK + 1152 + SAMPLES_PER_GRANULE];
+-        sample_t primebuff1[SUBBAND_LOOKBACK + 1152 + SAMPLES_PER_GRANULE];
++        STACKHACK_ARRAY(sample_t, primebuff0, [SUBBAND_LOOKBACK + 1152 + SAMPLES_PER_GRANULE]); /* Arduino */
++        STACKHACK_ARRAY(sample_t, primebuff1, [SUBBAND_LOOKBACK + 1152 + SAMPLES_PER_GRANULE]); /* Arduino */
++#define primebuff0 (*primebuff0_ptr)
++#define primebuff1 (*primebuff1_ptr)
+         int const framesize = SAMPLES_PER_GRANULE * cfg->mode_gr;
+         /* prime the MDCT/polyphase filterbank with a short block */
+         int     i, j;
+@@ -242,6 +244,10 @@
+             }
+         }
+         mdct_sub48(gfc, primebuff0, primebuff1);
++        STACKHACK_FREE(primebuff1);
++        STACKHACK_FREE(primebuff0);
++#undef primebuff0
++#undef primebuff1
+ 
+         /* check FFT will not use a negative starting offset */
+ #if SAMPLES_PER_GRANULE < FFTOFFSET
+@@ -558,8 +564,10 @@
+ {                       /* Output */
+     SessionConfig_t const *const cfg = &gfc->cfg;
+     int     mp3count;
+-    III_psy_ratio masking_LR[2][2]; /*LR masking & energy */
+-    III_psy_ratio masking_MS[2][2]; /*MS masking & energy */
++    STACKHACK_ARRAY(III_psy_ratio, masking_LR, [2][2]); /* Arduino */
++#define masking_LR (*masking_LR_ptr)
++    STACKHACK_ARRAY(III_psy_ratio, masking_MS, [2][2]); /* Arduino */
++#define masking_MS (*masking_MS_ptr)
+     const III_psy_ratio (*masking)[2]; /*pointer to selected maskings */
+     const sample_t *inbuf[2];
+ 
+@@ -572,8 +580,11 @@
+     inbuf[0] = inbuf_l;
+     inbuf[1] = inbuf_r;
+ 
+-    if (gfc->sv_enc.internal_error)
++    if (gfc->sv_enc.internal_error) {
++        STACKHACK_FREE(masking_MS);
++        STACKHACK_FREE(masking_LR);
+         return LAME_INTERNALERROR;
++    }
+ 
+     if (gfc->lame_encode_frame_init == 0) {
+         /*first run? */
+@@ -664,8 +675,11 @@
+         VBR_new_iteration_loop(gfc, (const FLOAT (*)[2])pe_use, ms_ener_ratio, masking);
+         break;
+     }
+-    if (gfc->sv_enc.internal_error)
++    if (gfc->sv_enc.internal_error) {
++        STACKHACK_FREE(masking_MS);
++        STACKHACK_FREE(masking_LR);
+         return LAME_INTERNALERROR;
++    }
+ 
+ 
+     /****************************************
+@@ -674,8 +688,11 @@
+ 
+ 
+     /*  write the frame to the bitstream  */
+-    if (format_bitstream(gfc) != 0)
++    if (format_bitstream(gfc) != 0) {
++        STACKHACK_FREE(masking_MS);
++        STACKHACK_FREE(masking_LR);
+         return LAME_INTERNALERROR;
++    }
+ 
+     /* copy mp3 bit buffer into array */
+     mp3count = copy_buffer(gfc, mp3buf, mp3buf_size, 1);
+@@ -692,5 +709,9 @@
+ 
+     updateStats(gfc);
+ 
++    STACKHACK_FREE(masking_MS);
++    STACKHACK_FREE(masking_LR);
+     return mp3count;
+ }
++#undef masking_LR
++#undef masking_MS
+--- a/lame.c
++++ b/lame.c
+@@ -1354,6 +1354,9 @@
+ 
+     (void) lame_init_bitstream(gfp);
+ 
++    /* Arduino: released again by quantize_tables_release() */
++    if (!gfc->iteration_init_init && quantize_tables_alloc() != 0)
++        return -1;
+     iteration_init(gfc);
+     if (psymodel_init(gfp) != 0)
+         return -1;
+@@ -2472,7 +2475,7 @@
+     lame_internal_flags *gfc;
+     SessionConfig_t const *cfg;
+     EncStateVar_t *esv;
+-    short int buffer[2][1152];
++    static const short int buffer[2][1152]; /* Arduino: silence in flash */
+     int     imp3 = 0, mp3count, mp3buffer_size_remaining;
+ 
+     /* we always add POSTDELAY=288 padding to make sure granule with real
+@@ -2504,7 +2507,6 @@
+ 
+     samples_to_encode = esv->mf_samples_to_encode - POSTDELAY;
+ 
+-    memset(buffer, 0, sizeof(buffer));
+     mp3count = 0;
+ 
+     is_resampling_necessary = isResamplingNecessary(cfg);
+@@ -2627,6 +2629,7 @@
+         if (gfp->lame_allocated_gfp) {
+             gfp->lame_allocated_gfp = 0;
+             free(gfp);
++            stackhack_end(); /* Arduino */
+         }
+     }
+     return ret;
+@@ -2923,6 +2926,7 @@
+     }
+ 
+     gfp->lame_allocated_gfp = 1;
++    stackhack_setup(STACKHACK_SIZE); /* Arduino */
+     return gfp;
+ }
+ 
+--- a/lame.h
++++ b/lame.h
+@@ -40,6 +40,10 @@
+ #ifndef LAME_LAME_H
+ #define LAME_LAME_H
+ 
++/* Arduino: build configuration and replacement for large stack objects */
++#include "config.h"
++#include "stackhack.h"
++
+ /* for size_t typedef */
+ #include <stddef.h>
+ /* for va_list typedef */
+@@ -1515,7 +1519,10 @@
+ 
+ /* maximum size of albumart image (128KB), which affects LAME_MAXMP3BUFFER
+    as well since lame_encode_buffer() also returns ID3v2 tag data */
+-#define LAME_MAXALBUMART    (128 * 1024)
++/* Arduino: no album art, to keep the internal bitstream buffer small */
++#ifndef LAME_MAXALBUMART
++#define LAME_MAXALBUMART    0
++#endif
+ 
+ /* maximum size of mp3buffer needed if you encode at most 1152 samples for
+    each call to lame_encode_buffer.  see lame_encode_buffer()
+@@ -1550,6 +1557,11 @@
+ 
+ } lame_errorcodes_t;
+ 
++/* Arduino: platform functions which are implemented in etc.cpp */
++void CDECL lame_abort(void);
++void* CDECL debug_calloc(size_t count, size_t size);
++int CDECL getFreeHeap(void);
++
+ #if defined(__cplusplus)
+ }
+ #endif
+--- a/machine.h
++++ b/machine.h
+@@ -24,6 +24,13 @@
+ 
+ #include "version.h"
+ 
++/* Arduino */
++#include "config.h"
++#include "lame.h"
++#if LAME_OPTIMIZE_O2 && defined(__GNUC__) && !defined(__clang__)
++#pragma GCC optimize("O2")
++#endif
++
+ #include <stdio.h>
+ #include <assert.h>
+ 
+@@ -146,7 +153,7 @@
+ #define compiletime_assert_paste2(a,b) a##b
+ #define compiletime_assert_paste(a,b) compiletime_assert_paste2(a,b)
+ #define compiletime_assert(expression) enum{compiletime_assert_paste(static_assert_line_,__LINE__) = 1/((expression)?1:0)}
+-#define lame_calloc(TYPE, COUNT) ((TYPE*)calloc(COUNT, sizeof(TYPE)))
++#define lame_calloc(TYPE, COUNT) ((TYPE*)debug_calloc(COUNT, sizeof(TYPE)))
+ #define multiple_of(CHUNK, COUNT) (\
+   ( (COUNT) < 1 || (CHUNK) < 1 || (COUNT) % (CHUNK) == 0 ) \
+   ? (COUNT) \
+--- a/psymodel.c
++++ b/psymodel.c
+@@ -925,7 +925,8 @@
+                         FLOAT energy[4], FLOAT sub_short_factor[4][3], int ns_attacks[4][4],
+                         int uselongblock[2])
+ {
+-    FLOAT   ns_hpfsmpl[2][SAMPLES_PER_GRANULE];
++    STACKHACK_ARRAY(FLOAT, ns_hpfsmpl, [2][SAMPLES_PER_GRANULE]); /* Arduino */
++#define ns_hpfsmpl (*ns_hpfsmpl_ptr)
+     SessionConfig_t const *const cfg = &gfc->cfg;
+     PsyStateVar_t *const psv = &gfc->sv_psy;
+     plotting_data *plt = cfg->analysis ? gfc->pinfo : 0;
+@@ -1089,7 +1090,9 @@
+             }
+         }
+     }
++    STACKHACK_FREE(ns_hpfsmpl);
+ }
++#undef ns_hpfsmpl
+ 
+ 
+ /**
+@@ -1612,16 +1615,24 @@
+     PsyConst_CB2SB_t const *const gds = &gfc->cd_psy->s;
+     plotting_data *plt = cfg->analysis ? gfc->pinfo : 0;
+ 
+-    III_psy_xmin last_thm[4];
++    STACKHACK_ARRAY(III_psy_xmin, last_thm, [4]); /* Arduino */
++#define last_thm (*last_thm_ptr)
+ 
+     /* fft and energy calculation   */
+     FLOAT(*wsamp_l)[BLKSIZE];
+     FLOAT(*wsamp_s)[3][BLKSIZE_s];
+-    FLOAT   fftenergy[HBLKSIZE];
+-    FLOAT   fftenergy_s[3][HBLKSIZE_s];
+-    FLOAT   wsamp_L[2][BLKSIZE];
+-    FLOAT   wsamp_S[2][3][BLKSIZE_s];
+-    FLOAT   eb[4][CBANDS], thr[4][CBANDS];
++    STACKHACK_ARRAY(FLOAT, fftenergy, [HBLKSIZE]); /* Arduino */
++#define fftenergy (*fftenergy_ptr)
++    STACKHACK_ARRAY(FLOAT, fftenergy_s, [3][HBLKSIZE_s]); /* Arduino */
++#define fftenergy_s (*fftenergy_s_ptr)
++    STACKHACK_ARRAY(FLOAT, wsamp_L, [2][BLKSIZE]); /* Arduino */
++#define wsamp_L (*wsamp_L_ptr)
++    STACKHACK_ARRAY(FLOAT, wsamp_S, [2][3][BLKSIZE_s]); /* Arduino */
++#define wsamp_S (*wsamp_S_ptr)
++    STACKHACK_ARRAY(FLOAT, eb, [4][CBANDS]); /* Arduino */
++#define eb (*eb_ptr)
++    STACKHACK_ARRAY(FLOAT, thr, [4][CBANDS]); /* Arduino */
++#define thr (*thr_ptr)
+ 
+     FLOAT   sub_short_factor[4][3];
+     FLOAT const ath_factor =
+@@ -1744,7 +1755,21 @@
+             plt->pe[gr_out][chn] = ppe[chn];
+         }
+     }
++    STACKHACK_FREE(thr);
++    STACKHACK_FREE(eb);
++    STACKHACK_FREE(wsamp_S);
++    STACKHACK_FREE(wsamp_L);
++    STACKHACK_FREE(fftenergy_s);
++    STACKHACK_FREE(fftenergy);
++    STACKHACK_FREE(last_thm);
+ }
++#undef last_thm
++#undef fftenergy
++#undef fftenergy_s
++#undef wsamp_L
++#undef wsamp_S
++#undef eb
++#undef thr
+ 
+ 
+ 
+@@ -1956,7 +1981,8 @@
+ init_s3_values(FLOAT ** p, int (*s3ind)[2], int npart,
+                FLOAT const *bval, FLOAT const *bval_width, FLOAT const *norm)
+ {
+-    FLOAT   s3[CBANDS][CBANDS];
++    STACKHACK_ARRAY(FLOAT, s3, [CBANDS][CBANDS]); /* Arduino */
++#define s3 (*s3_ptr)
+     /* The s3 array is not linear in the bark scale.
+      * bval[x] should be used to get the bark value.
+      */
+@@ -1992,16 +2018,20 @@
+         numberOfNoneZero += (s3ind[i][1] - s3ind[i][0] + 1);
+     }
+     *p = lame_calloc(FLOAT, numberOfNoneZero);
+-    if (!*p)
++    if (!*p) {
++        STACKHACK_FREE(s3);
+         return -1;
++    }
+ 
+     k = 0;
+     for (i = 0; i < npart; i++)
+         for (j = s3ind[i][0]; j <= s3ind[i][1]; j++)
+             (*p)[k++] = s3[i][j];
+ 
++    STACKHACK_FREE(s3);
+     return 0;
+ }
++#undef s3
+ 
+ /**
+  * \internal
+--- a/quantize.c
++++ b/quantize.c
+@@ -1042,23 +1042,34 @@
+ {                       /* maximum allowed bits */
+     SessionConfig_t const *const cfg = &gfc->cfg;
+     int const restore_xrpow = (cfg->vbr == vbr_rh || cfg->vbr == vbr_mtrh || cfg->vbr == vbr_mt);
+-    gr_huffman best_huffman;
+-    gr_quant best_quant;
++    STACKHACK_ARRAY(gr_huffman, best_huffman, [1]); /* Arduino */
++#define best_huffman ((*best_huffman_ptr)[0])
++    STACKHACK_ARRAY(gr_quant, best_quant, [1]); /* Arduino */
++#define best_quant ((*best_quant_ptr)[0])
+     int     best_is_current;
+-    FLOAT   save_xrpow[SAMPLES_PER_GRANULE];
+-    FLOAT   distort[SFBMAX];
++    STACKHACK_ARRAY(FLOAT, save_xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
++#define save_xrpow (*save_xrpow_ptr)
++    STACKHACK_ARRAY(FLOAT, distort, [SFBMAX]); /* Arduino */
++#define distort (*distort_ptr)
+     calc_noise_result best_noise_info;
+     int     huff_bits;
+     int     better;
+     int     age;
+-    calc_noise_data prev_noise;
++    STACKHACK_ARRAY(calc_noise_data, prev_noise, [1]); /* Arduino */
++#define prev_noise ((*prev_noise_ptr)[0])
+     int     best_part2_3_length = 9999999;
+ 
+     (void) bin_search_StepSize(gfc, cod_info, targ_bits, ch, xrpow);
+ 
+-    if (!cfg->noise_shaping)
++    if (!cfg->noise_shaping) {
+         /* fast mode, no noise shaping, we are ready */
++        STACKHACK_FREE(prev_noise);
++        STACKHACK_FREE(distort);
++        STACKHACK_FREE(save_xrpow);
++        STACKHACK_FREE(best_quant);
++        STACKHACK_FREE(best_huffman);
+         return 100;     /* default noise_info.over_count */
++    }
+ 
+     memset(&prev_noise, 0, sizeof(calc_noise_data));
+ 
+@@ -1192,8 +1203,18 @@
+     else if (gfc->sv_qnt.substep_shaping & SUBSTEP_TRUNCATE)
+         trancate_smallspectrums(gfc, cod_info, l3_xmin, xrpow);
+ 
++    STACKHACK_FREE(prev_noise);
++    STACKHACK_FREE(distort);
++    STACKHACK_FREE(save_xrpow);
++    STACKHACK_FREE(best_quant);
++    STACKHACK_FREE(best_huffman);
+     return best_noise_info.over_count;
+ }
++#undef best_huffman
++#undef best_quant
++#undef save_xrpow
++#undef distort
++#undef prev_noise
+ 
+ 
+ 
+@@ -1246,9 +1267,14 @@
+                    const int ch, int min_bits, int max_bits)
+ {
+     /* the best quantization so far, starting from the one cod_info holds */
+-    gr_huffman bst_huffman = cod_info->huffman;
+-    gr_quant bst_quant = cod_info->quant;
+-    FLOAT   bst_xrpow[SAMPLES_PER_GRANULE];
++    STACKHACK_ARRAY(gr_huffman, bst_huffman, [1]); /* Arduino */
++#define bst_huffman ((*bst_huffman_ptr)[0])
++    bst_huffman = cod_info->huffman;
++    STACKHACK_ARRAY(gr_quant, bst_quant, [1]); /* Arduino */
++#define bst_quant ((*bst_quant_ptr)[0])
++    bst_quant = cod_info->quant;
++    STACKHACK_ARRAY(FLOAT, bst_xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
++#define bst_xrpow (*bst_xrpow_ptr)
+     int const Max_bits = max_bits;
+     int     real_bits = max_bits + 1;
+     int     this_bits = (max_bits + min_bits) / 2;
+@@ -1314,7 +1340,13 @@
+ 
+     assert(cod_info->huffman.part2_3_length <= Max_bits);
+ 
++    STACKHACK_FREE(bst_xrpow);
++    STACKHACK_FREE(bst_quant);
++    STACKHACK_FREE(bst_huffman);
+ }
++#undef bst_huffman
++#undef bst_quant
++#undef bst_xrpow
+ 
+ 
+ 
+@@ -1516,9 +1548,11 @@
+ {
+     SessionConfig_t const *const cfg = &gfc->cfg;
+     EncResult_t *const eov = &gfc->ov_enc;
+-    FLOAT   l3_xmin[2][2][SFBMAX];
++    STACKHACK_ARRAY(FLOAT, l3_xmin, [2][2][SFBMAX]); /* Arduino */
++#define l3_xmin (*l3_xmin_ptr)
+ 
+-    FLOAT   xrpow[SAMPLES_PER_GRANULE];
++    STACKHACK_ARRAY(FLOAT, xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
++#define xrpow (*xrpow_ptr)
+     int     bands[2][2];
+     int     frameBits[16];
+     int     used_bits;
+@@ -1598,7 +1632,11 @@
+         }               /* for ch */
+     }                   /* for gr */
+     ResvFrameEnd(gfc, mean_bits);
++    STACKHACK_FREE(xrpow);
++    STACKHACK_FREE(l3_xmin);
+ }
++#undef l3_xmin
++#undef xrpow
+ 
+ 
+ 
+@@ -1663,9 +1701,11 @@
+ {
+     SessionConfig_t const *const cfg = &gfc->cfg;
+     EncResult_t *const eov = &gfc->ov_enc;
+-    FLOAT   l3_xmin[2][2][SFBMAX];
++    STACKHACK_ARRAY(FLOAT, l3_xmin, [2][2][SFBMAX]); /* Arduino */
++#define l3_xmin (*l3_xmin_ptr)
+ 
+-    FLOAT   xrpow[2][2][SAMPLES_PER_GRANULE];
++    STACKHACK_ARRAY(FLOAT, xrpow, [2][2][SAMPLES_PER_GRANULE]); /* Arduino */
++#define xrpow (*xrpow_ptr)
+     int     frameBits[16];
+     int     used_bits;
+     int     max_bits[2][2];
+@@ -1753,7 +1793,11 @@
+         ERRORF(gfc, "INTERNAL ERROR IN VBR NEW CODE, please send bug report\n");
+         gfc->sv_enc.internal_error = 1;
+     }
++    STACKHACK_FREE(xrpow);
++    STACKHACK_FREE(l3_xmin);
+ }
++#undef l3_xmin
++#undef xrpow
+ 
+ 
+ 
+@@ -1926,8 +1970,10 @@
+ {
+     SessionConfig_t const *const cfg = &gfc->cfg;
+     EncResult_t *const eov = &gfc->ov_enc;
+-    FLOAT   l3_xmin[SFBMAX];
+-    FLOAT   xrpow[SAMPLES_PER_GRANULE];
++    STACKHACK_ARRAY(FLOAT, l3_xmin, [SFBMAX]); /* Arduino */
++#define l3_xmin (*l3_xmin_ptr)
++    STACKHACK_ARRAY(FLOAT, xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
++#define xrpow (*xrpow_ptr)
+     int     targ_bits[2][2];
+     int     mean_bits, max_frame_bits;
+     int     ch, gr, ath_over;
+@@ -1981,7 +2027,11 @@
+     assert(eov->bitrate_index <= cfg->vbr_max_bitrate_index);
+ 
+     ResvFrameEnd(gfc, mean_bits);
++    STACKHACK_FREE(xrpow);
++    STACKHACK_FREE(l3_xmin);
+ }
++#undef l3_xmin
++#undef xrpow
+ 
+ 
+ 
+@@ -2003,8 +2053,10 @@
+                    const FLOAT ms_ener_ratio[2], const III_psy_ratio ratio[2][2])
+ {
+     SessionConfig_t const *const cfg = &gfc->cfg;
+-    FLOAT   l3_xmin[SFBMAX];
+-    FLOAT   xrpow[SAMPLES_PER_GRANULE];
++    STACKHACK_ARRAY(FLOAT, l3_xmin, [SFBMAX]); /* Arduino */
++#define l3_xmin (*l3_xmin_ptr)
++    STACKHACK_ARRAY(FLOAT, xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
++#define xrpow (*xrpow_ptr)
+     int     targ_bits[2];
+     int     mean_bits, max_bits;
+     int     gr, ch;
+@@ -2048,4 +2100,8 @@
+     }                   /* for gr */
+ 
+     ResvFrameEnd(gfc, mean_bits);
++    STACKHACK_FREE(xrpow);
++    STACKHACK_FREE(l3_xmin);
+ }
++#undef l3_xmin
++#undef xrpow
+--- a/quantize_pvt.c
++++ b/quantize_pvt.c
+@@ -167,16 +167,48 @@
+ 
+ /* FIXME: move global variables in some struct */
+ 
+-FLOAT   pow20[Q_MAX + Q_MAX2 + 1];
+-FLOAT   ipow20[Q_MAX];
+-FLOAT   pow43[PRECALC_SIZE];
+-/* initialized in first call to iteration_init */
++/* Arduino: the tables are too big for the static RAM of a microcontroller.
++ * They are shared by all encoders: allocated by the first one and released
++ * by the last one.
++ */
+ #if TAKEHIRO_IEEE754_HACK
+-FLOAT   adj43asm[PRECALC_SIZE];
++#define ADJ43 adj43asm
+ #else
+-FLOAT   adj43[PRECALC_SIZE];
++#define ADJ43 adj43
+ #endif
+ 
++FLOAT  *pow20;
++FLOAT  *ipow20;
++FLOAT  *pow43;
++FLOAT  *ADJ43;
++
++static int quantize_tables_users = 0;
++
++int
++quantize_tables_alloc(void)
++{
++    if (quantize_tables_users == 0) {
++        size_t const n = (Q_MAX + Q_MAX2 + 1) + Q_MAX + 2 * PRECALC_SIZE;
++        pow20 = lame_calloc(FLOAT, n);
++        if (pow20 == NULL)
++            return -1;
++        ipow20 = pow20 + (Q_MAX + Q_MAX2 + 1);
++        pow43 = ipow20 + Q_MAX;
++        ADJ43 = pow43 + PRECALC_SIZE;
++    }
++    ++quantize_tables_users;
++    return 0;
++}
++
++void
++quantize_tables_release(void)
++{
++    if (quantize_tables_users > 0 && --quantize_tables_users == 0) {
++        free(pow20);
++        pow20 = ipow20 = pow43 = ADJ43 = NULL;
++    }
++}
++
+ /* 
+ compute the ATH for each scalefactor band 
+ cd range:  0..96db
+--- a/quantize_pvt.h
++++ b/quantize_pvt.h
+@@ -86,11 +86,12 @@
+ 
+ extern const scalefac_struct sfBandIndex[9];
+ 
+-extern FLOAT pow43[PRECALC_SIZE];
++/* Arduino: the tables are allocated on the heap by quantize_tables_alloc() */
++extern FLOAT *pow43;
+ #if TAKEHIRO_IEEE754_HACK
+-extern FLOAT adj43asm[PRECALC_SIZE];
++extern FLOAT *adj43asm;
+ #else
+-extern FLOAT adj43[PRECALC_SIZE];
++extern FLOAT *adj43;
+ #endif
+ 
+ /**
+@@ -120,8 +121,11 @@
+                            for short block, 0+(15<<2)+7*8 = 15*4+56 = 116
+                          */
+ 
+-extern FLOAT pow20[Q_MAX + Q_MAX2 + 1];
+-extern FLOAT ipow20[Q_MAX];
++extern FLOAT *pow20;
++extern FLOAT *ipow20;
++
++int     quantize_tables_alloc(void);
++void    quantize_tables_release(void);
+ 
+ /**
+  * \internal
+--- a/util.c
++++ b/util.c
+@@ -30,6 +30,7 @@
+ #include "encoder.h"
+ #include "util.h"
+ #include "tables.h"
++#include "quantize_pvt.h"
+ 
+ #define PRECOMPUTE
+ #if defined(__FreeBSD__) && !defined(__alpha__)
+@@ -65,6 +66,14 @@
+ #endif
+ 
+ 
++/* Arduino: avoid a linker error with old ESP32 cores */
++#if defined(ARDUINO) && defined(ESP32)
++#include "esp_idf_version.h"
++#if (ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 3, 2))
++struct _reent *_impure_ptr __ATTRIBUTE_IMPURE_PTR__ = NULL;
++#endif
++#endif
++
+ /***********************************************************************
+ *
+ *  Global Function Definitions
+@@ -147,6 +156,8 @@
+ free_init_state(lame_internal_flags * const gfc)
+ {
+     free_global_data(gfc);
++    if (gfc->iteration_init_init)
++        quantize_tables_release(); /* Arduino */
+     gfc->iteration_init_init = 0;
+     if (gfc->bs.buf != NULL) {
+         free(gfc->bs.buf);
+@@ -204,6 +215,8 @@
+     if (gfc->sv_enc.in_buffer_1) {
+         free(gfc->sv_enc.in_buffer_1);
+     }
++    if (gfc->iteration_init_init)
++        quantize_tables_release(); /* Arduino */
+     free_id3tag(gfc);
+ 
+ #ifdef HAVE_MPG123
+@@ -813,6 +826,7 @@
+ }
+ 
+ 
++#if !USE_LOGGING_HACK
+ void
+ lame_debugf(const lame_internal_flags* gfc, const char *format, ...)
+ {
+@@ -847,6 +861,7 @@
+         va_end(args);
+     }
+ }
++#endif
+ 
+ 
+ 
+@@ -1521,6 +1536,17 @@
+ #define LOG2_SIZE       (512)
+ #define LOG2_SIZE_L2    (9)
+ 
++#if USE_FAST_LOG_CONST
++/* Arduino: precalculated, so that the table ends up in flash */
++static const ieee754_float32_t log_table[] = { 0, 0.00281502, 0.00562455, 0.00842862, 0.0112273, 0.0140205, 0.0168083, 0.0195907, 0.0223678, 0.0251396, 0.027906, 0.0306671, 0.033423, 0.0361736, 0.038919, 0.0416592, 0.0443941, 0.0471239, 0.0498485, 0.0525681, 0.0552824, 0.0579917, 0.0606959, 0.0633951, 0.0660892, 0.0687783, 0.0714624, 0.0741415, 0.0768156, 0.0794848, 0.082149, 0.0848084, 0.0874628, 0.0901124, 0.0927571, 0.095397, 0.0980321, 0.100662, 0.103288, 0.105909, 0.108524, 0.111136, 0.113742, 0.116344, 0.118941, 0.121534, 0.124121, 0.126704, 0.129283, 0.131857, 0.134426, 0.136991, 0.139551, 0.142107, 0.144658, 0.147205, 0.149747, 0.152285, 0.154818, 0.157347, 0.159871, 0.162391, 0.164907, 0.167418, 0.169925, 0.172428, 0.174926, 0.17742, 0.179909, 0.182394, 0.184875, 0.187352, 0.189825, 0.192293, 0.194757, 0.197217, 0.199672, 0.202124, 0.204571, 0.207014, 0.209453, 0.211888, 0.214319, 0.216746, 0.219169, 0.221587, 0.224002, 0.226412, 0.228819, 0.231221, 0.23362, 0.236014, 0.238405, 0.240791, 0.243174, 0.245553, 0.247928, 0.250298, 0.252665, 0.255029, 0.257388, 0.259743, 0.262095, 0.264443, 0.266787, 0.269127, 0.271463, 0.273796, 0.276124, 0.278449, 0.280771, 0.283088, 0.285402, 0.287712, 0.290019, 0.292322, 0.294621, 0.296916, 0.299208, 0.301496, 0.303781, 0.306062, 0.308339, 0.310613, 0.312883, 0.31515, 0.317413, 0.319672, 0.321928, 0.324181, 0.326429, 0.328675, 0.330917, 0.333155, 0.33539, 0.337622, 0.33985, 0.342075, 0.344296, 0.346514, 0.348728, 0.350939, 0.353147, 0.355351, 0.357552, 0.35975, 0.361944, 0.364135, 0.366322, 0.368506, 0.370687, 0.372865, 0.375039, 0.377211, 0.379378, 0.381543, 0.383704, 0.385862, 0.388017, 0.390169, 0.392317, 0.394463, 0.396605, 0.398744, 0.400879, 0.403012, 0.405141, 0.407268, 0.409391, 0.411511, 0.413628, 0.415742, 0.417853, 0.41996, 0.422065, 0.424166, 0.426265, 0.42836, 0.430453, 0.432542, 0.434628, 0.436712, 0.438792, 0.440869, 0.442943, 0.445015, 0.447083, 0.449149, 0.451211, 0.453271, 0.455327, 0.457381, 0.459432, 0.461479, 0.463524, 0.465566, 0.467606, 0.469642, 0.471675, 0.473706, 0.475733, 0.477758, 0.47978, 0.481799, 0.483816, 0.485829, 0.48784, 0.489848, 0.491853, 0.493855, 0.495855, 0.497852, 0.499846, 0.501837, 0.503826, 0.505812, 0.507795, 0.509775, 0.511753, 0.513728, 0.5157, 0.517669, 0.519636, 0.5216, 0.523562, 0.525521, 0.527477, 0.529431, 0.531381, 0.53333, 0.535275, 0.537218, 0.539159, 0.541097, 0.543032, 0.544964, 0.546894, 0.548822, 0.550747, 0.552669, 0.554589, 0.556506, 0.558421, 0.560333, 0.562242, 0.564149, 0.566054, 0.567956, 0.569856, 0.571753, 0.573647, 0.575539, 0.577429, 0.579316, 0.581201, 0.583083, 0.584963, 0.58684, 0.588715, 0.590587, 0.592457, 0.594325, 0.59619, 0.598053, 0.599913, 0.601771, 0.603626, 0.60548, 0.60733, 0.609179, 0.611025, 0.612868, 0.61471, 0.616549, 0.618386, 0.62022, 0.622052, 0.623881, 0.625709, 0.627534, 0.629357, 0.631177, 0.632995, 0.634811, 0.636625, 0.638436, 0.640245, 0.642052, 0.643856, 0.645658, 0.647458, 0.649256, 0.651052, 0.652845, 0.654636, 0.656425, 0.658211, 0.659996, 0.661778, 0.663558, 0.665336, 0.667112, 0.668885, 0.670656, 0.672425, 0.674192, 0.675957, 0.67772, 0.67948, 0.681238, 0.682995, 0.684749, 0.686501, 0.68825, 0.689998, 0.691744, 0.693487, 0.695228, 0.696968, 0.698705, 0.70044, 0.702173, 0.703904, 0.705632, 0.707359, 0.709084, 0.710806, 0.712527, 0.714246, 0.715962, 0.717676, 0.719389, 0.721099, 0.722808, 0.724514, 0.726218, 0.72792, 0.729621, 0.731319, 0.733015, 0.73471, 0.736402, 0.738092, 0.739781, 0.741467, 0.743151, 0.744834, 0.746514, 0.748193, 0.749869, 0.751544, 0.753217, 0.754888, 0.756556, 0.758223, 0.759888, 0.761551, 0.763212, 0.764872, 0.766529, 0.768184, 0.769838, 0.771489, 0.773139, 0.774787, 0.776433, 0.778077, 0.779719, 0.78136, 0.782998, 0.784635, 0.78627, 0.787903, 0.789534, 0.791163, 0.79279, 0.794416, 0.79604, 0.797662, 0.799282, 0.8009, 0.802516, 0.804131, 0.805744, 0.807355, 0.808964, 0.810572, 0.812177, 0.813781, 0.815383, 0.816984, 0.818582, 0.820179, 0.821774, 0.823367, 0.824959, 0.826548, 0.828136, 0.829723, 0.831307, 0.83289, 0.834471, 0.83605, 0.837628, 0.839204, 0.840778, 0.84235, 0.843921, 0.84549, 0.847057, 0.848623, 0.850187, 0.851749, 0.85331, 0.854868, 0.856426, 0.857981, 0.859535, 0.861087, 0.862637, 0.864186, 0.865733, 0.867279, 0.868823, 0.870365, 0.871905, 0.873444, 0.874981, 0.876517, 0.878051, 0.879583, 0.881114, 0.882643, 0.884171, 0.885696, 0.887221, 0.888743, 0.890264, 0.891784, 0.893302, 0.894818, 0.896332, 0.897845, 0.899357, 0.900867, 0.902375, 0.903882, 0.905387, 0.906891, 0.908393, 0.909893, 0.911392, 0.912889, 0.914385, 0.915879, 0.917372, 0.918863, 0.920353, 0.921841, 0.923327, 0.924813, 0.926296, 0.927778, 0.929258, 0.930737, 0.932215, 0.933691, 0.935165, 0.936638, 0.938109, 0.939579, 0.941048, 0.942515, 0.94398, 0.945444, 0.946906, 0.948367, 0.949827, 0.951285, 0.952741, 0.954196, 0.95565, 0.957102, 0.958553, 0.960002, 0.96145, 0.962896, 0.964341, 0.965784, 0.967226, 0.968667, 0.970106, 0.971544, 0.97298, 0.974415, 0.975848, 0.97728, 0.97871, 0.98014, 0.981567, 0.982994, 0.984418, 0.985842, 0.987264, 0.988685, 0.990104, 0.991522, 0.992938, 0.994353, 0.995767, 0.997179, 0.99859, 1 };
++
++void
++init_log_table(void)
++{
++}
++
++#else
++
+ static ieee754_float32_t log_table[LOG2_SIZE + 1];
+ 
+ 
+@@ -1541,7 +1567,7 @@
+     init = 1;
+ }
+ 
+-
++#endif
+ 
+ ieee754_float32_t
+ fast_log2(ieee754_float32_t x)
+--- a/util.h
++++ b/util.h
+@@ -23,6 +23,7 @@
+ #ifndef LAME_UTIL_H
+ #define LAME_UTIL_H
+ 
++#include "log.h"   /* Arduino */
+ #include "l3side.h"
+ #include "id3tag.h"
+ #include "lame_global_flags.h"
+@@ -778,12 +779,14 @@
+ 
+     extern void lame_report_def(const char* format, va_list args);
+     extern void lame_report_fnc(lame_report_function print_f, const char *, ...);
++#if !USE_LOGGING_HACK
+     extern void lame_errorf(const lame_internal_flags * gfc, const char *, ...);
+     extern void lame_debugf(const lame_internal_flags * gfc, const char *, ...);
+     extern void lame_msgf(const lame_internal_flags * gfc, const char *, ...);
+ #define DEBUGF  lame_debugf
+ #define ERRORF  lame_errorf
+ #define MSGF    lame_msgf
++#endif
+ 
+     int     is_lame_internal_flags_valid(const lame_internal_flags * gfp);
+     
+--- a/vbrquantize.c
++++ b/vbrquantize.c
+@@ -1711,9 +1711,12 @@
+                  const FLOAT l3_xmin[2][2][SFBMAX], const int max_bits[2][2])
+ {
+     SessionConfig_t const *const cfg = &gfc->cfg;
+-    int     sfwork_[2][2][SFBMAX];
+-    int     vbrsfmin_[2][2][SFBMAX];
+-    algo_t  that_[2][2];
++    STACKHACK_ARRAY(int, sfwork_, [2][2][SFBMAX]); /* Arduino */
++#define sfwork_ (*sfwork__ptr)
++    STACKHACK_ARRAY(int, vbrsfmin_, [2][2][SFBMAX]); /* Arduino */
++#define vbrsfmin_ (*vbrsfmin__ptr)
++    STACKHACK_ARRAY(algo_t, that_, [2][2]); /* Arduino */
++#define that_ (*that__ptr)
+     int const ngr = cfg->mode_gr;
+     int const nch = cfg->channels_out;
+     vbr_budget_t bud = {
+@@ -1730,6 +1733,9 @@
+     quantize_as_is(gfc, that_, max_bits, &bud);
+ 
+     if (bud.use_fr <= bud.max_fr && fits_limits(&bud, ngr, nch)) {
++        STACKHACK_FREE(that_);
++        STACKHACK_FREE(vbrsfmin_);
++        STACKHACK_FREE(sfwork_);
+         return bud.use_fr;
+     }
+ 
+@@ -1752,11 +1758,20 @@
+     /* check bit constrains, but it should always be ok, iff there are no bugs ;-)
+      */
+     if (bud.use_fr <= bud.max_fr) {
++        STACKHACK_FREE(that_);
++        STACKHACK_FREE(vbrsfmin_);
++        STACKHACK_FREE(sfwork_);
+         return bud.use_fr;
+     }
+ 
+     ERRORF(gfc, "INTERNAL ERROR IN VBR NEW CODE (1313), please send bug report\n"
+            "maxbits=%d usedbits=%d\n", bud.max_fr, bud.use_fr);
+     gfc->sv_enc.internal_error = 1;
++    STACKHACK_FREE(that_);
++    STACKHACK_FREE(vbrsfmin_);
++    STACKHACK_FREE(sfwork_);
+     return bud.use_fr;
+ }
++#undef sfwork_
++#undef vbrsfmin_
++#undef that_

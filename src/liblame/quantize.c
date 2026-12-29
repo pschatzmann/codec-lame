@@ -3,7 +3,7 @@
  *
  *      Copyright (c) 1999-2000 Mark Taylor
  *      Copyright (c) 1999-2003 Takehiro Tominaga
- *      Copyright (c) 2000-2011 Robert Hegemann
+ *      Copyright (c) 2000-2019 Robert Hegemann
  *      Copyright (c) 2001-2005 Gabriel Bouvigne
  *
  * This library is free software; you can redistribute it and/or
@@ -22,11 +22,9 @@
  * Boston, MA 02111-1307, USA.
  */
 
-/* $Id: quantize.c,v 1.219 2017/08/02 19:48:05 robert Exp $ */
+/* $Id$ */
 
-#ifdef HAVE_CONFIG_H
-# include <config.h>
-#endif
+#include "config.h"
 
 #include "lame.h"
 #include "machine.h"
@@ -37,7 +35,7 @@
 #include "bitstream.h"
 #include "vbrquantize.h"
 #include "quantize.h"
-#if HAVE_XMMINTRIN_H
+#ifdef HAVE_SSE2_INTRINSICS
 #include "vector/lame_intrin.h"
 #endif
 
@@ -48,14 +46,13 @@
 static void
 ms_convert(III_side_info_t * l3_side, int gr)
 {
-    DEBUGF(gfc,__FUNCTION__);
     int     i;
-    for (i = 0; i < 576; ++i) {
+    for (i = 0; i < SAMPLES_PER_GRANULE; ++i) {
         FLOAT   l, r;
-        l = l3_side->tt[gr][0].xr[i];
-        r = l3_side->tt[gr][1].xr[i];
-        l3_side->tt[gr][0].xr[i] = (l + r) * (FLOAT) (SQRT2 * 0.5);
-        l3_side->tt[gr][1].xr[i] = (l - r) * (FLOAT) (SQRT2 * 0.5);
+        l = l3_side->tt[gr][0].granule.xr[i];
+        r = l3_side->tt[gr][1].granule.xr[i];
+        l3_side->tt[gr][0].granule.xr[i] = (l + r) * (FLOAT) (SQRT2 * 0.5);
+        l3_side->tt[gr][1].granule.xr[i] = (l - r) * (FLOAT) (SQRT2 * 0.5);
     }
 }
 
@@ -71,19 +68,18 @@ ms_convert(III_side_info_t * l3_side, int gr)
  ************************************************************************/
 
 static void
-init_xrpow_core_c(gr_info * const cod_info, FLOAT xrpow[576], int upper, FLOAT * sum)
+init_xrpow_core_c(gr_info * const cod_info, FLOAT xrpow[SAMPLES_PER_GRANULE], int upper, FLOAT * sum)
 {
-    DEBUGF(gfc,__FUNCTION__);
     int     i;
     FLOAT   tmp;
     *sum = 0;
     for (i = 0; i <= upper; ++i) {
-        tmp = fabs(cod_info->xr[i]);
+        tmp = fabs(cod_info->granule.xr[i]);
         *sum += tmp;
         xrpow[i] = sqrt(tmp * sqrt(tmp));
 
-        if (xrpow[i] > cod_info->xrpow_max)
-            cod_info->xrpow_max = xrpow[i];
+        if (xrpow[i] > cod_info->quant.xrpow_max)
+            cod_info->quant.xrpow_max = xrpow[i];
     }
 }
 
@@ -94,38 +90,31 @@ init_xrpow_core_c(gr_info * const cod_info, FLOAT xrpow[576], int upper, FLOAT *
 void
 init_xrpow_core_init(lame_internal_flags * const gfc)
 {
-    DEBUGF(gfc,__FUNCTION__);
     gfc->init_xrpow_core = init_xrpow_core_c;
 
-#if HAVE_XMMINTRIN_H
-    if (gfc->CPU_features.SSE)
+#if defined(HAVE_SSE2_INTRINSICS)
+    if (vector_implementation(gfc) >= VECTOR_IMPL_SSE2)
         gfc->init_xrpow_core = init_xrpow_core_sse;
-#endif
-#ifndef HAVE_NASM
-#ifdef MIN_ARCH_SSE
-    gfc->init_xrpow_core = init_xrpow_core_sse;
-#endif
 #endif
 }
 
 
 
 static int
-init_xrpow(lame_internal_flags * gfc, gr_info * const cod_info, FLOAT xrpow[576])
+init_xrpow(lame_internal_flags * gfc, gr_info * const cod_info, FLOAT xrpow[SAMPLES_PER_GRANULE])
 {
-    DEBUGF(gfc,__FUNCTION__);
     FLOAT   sum = 0;
     int     i;
-    int const upper = cod_info->max_nonzero_coeff;
+    int const upper = cod_info->granule.max_nonzero_coeff;
 
     assert(xrpow != NULL);
-    cod_info->xrpow_max = 0;
+    cod_info->quant.xrpow_max = 0;
 
     /*  check if there is some energy we have to quantize
      *  and calculate xrpow matching our fresh scalefactors
      */
     assert(0 <= upper && upper <= 575);
-    memset(&(xrpow[upper]), 0, (576 - upper) * sizeof(xrpow[0]));
+    memset(&(xrpow[upper]), 0, (SAMPLES_PER_GRANULE - upper) * sizeof(xrpow[0]));
 
 
     gfc->init_xrpow_core(cod_info, xrpow, upper, &sum);
@@ -134,16 +123,16 @@ init_xrpow(lame_internal_flags * gfc, gr_info * const cod_info, FLOAT xrpow[576]
      */
     if (sum > (FLOAT) 1E-20) {
         int     j = 0;
-        if (gfc->sv_qnt.substep_shaping & 2)
+        if (gfc->sv_qnt.substep_shaping & SUBSTEP_HALF_STEP)
             j = 1;
 
-        for (i = 0; i < cod_info->psymax; i++)
+        for (i = 0; i < cod_info->granule.psymax; i++)
             gfc->sv_qnt.pseudohalf[i] = j;
 
         return 1;
     }
 
-    memset(&cod_info->l3_enc[0], 0, sizeof(int) * 576);
+    memset(cod_info->quant.l3_enc, 0, sizeof(cod_info->quant.l3_enc));
     return 0;
 }
 
@@ -163,11 +152,11 @@ coeff higher than ath.
 static void
 psfb21_analogsilence(lame_internal_flags const *gfc, gr_info * const cod_info)
 {
-    DEBUGF(gfc,__FUNCTION__);
     ATH_t const *const ATH = gfc->ATH;
-    FLOAT  *const xr = cod_info->xr;
+    FLOAT  *const xr = cod_info->granule.xr;
 
-    if (cod_info->block_type != SHORT_TYPE) { /* NORM, START or STOP type, but not SHORT blocks */
+    /* NORM, START or STOP type, but not SHORT blocks */
+    if (cod_info->granule.block_type != SHORT_TYPE) {
         int     gsfb;
         int     stop = 0;
         for (gsfb = PSFB21 - 1; gsfb >= 0 && !stop; gsfb--) {
@@ -231,76 +220,77 @@ psfb21_analogsilence(lame_internal_flags const *gfc, gr_info * const cod_info)
 static void
 init_outer_loop(lame_internal_flags const *gfc, gr_info * const cod_info)
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     int     sfb, j;
     /*  initialize fresh cod_info
      */
-    cod_info->part2_3_length = 0;
-    cod_info->big_values = 0;
-    cod_info->count1 = 0;
-    cod_info->global_gain = 210;
-    cod_info->scalefac_compress = 0;
+    cod_info->huffman.part2_3_length = 0;
+    cod_info->huffman.big_values = 0;
+    cod_info->huffman.count1 = 0;
+    cod_info->quant.global_gain = GLOBAL_GAIN_UNITY;
+    cod_info->quant.scalefac_compress = 0;
     /* mixed_block_flag, block_type was set in psymodel.c */
-    cod_info->table_select[0] = 0;
-    cod_info->table_select[1] = 0;
-    cod_info->table_select[2] = 0;
-    cod_info->subblock_gain[0] = 0;
-    cod_info->subblock_gain[1] = 0;
-    cod_info->subblock_gain[2] = 0;
-    cod_info->subblock_gain[3] = 0; /* this one is always 0 */
-    cod_info->region0_count = 0;
-    cod_info->region1_count = 0;
-    cod_info->preflag = 0;
-    cod_info->scalefac_scale = 0;
-    cod_info->count1table_select = 0;
-    cod_info->part2_length = 0;
+    cod_info->huffman.table_select[0] = 0;
+    cod_info->huffman.table_select[1] = 0;
+    cod_info->huffman.table_select[2] = 0;
+    cod_info->quant.subblock_gain[0] = 0;
+    cod_info->quant.subblock_gain[1] = 0;
+    cod_info->quant.subblock_gain[2] = 0;
+    cod_info->quant.subblock_gain[3] = 0; /* this one is always 0 */
+    cod_info->huffman.region0_count = 0;
+    cod_info->huffman.region1_count = 0;
+    cod_info->quant.preflag = 0;
+    cod_info->quant.scalefac_scale = 0;
+    cod_info->huffman.count1table_select = 0;
+    cod_info->quant.part2_length = 0;
     if (cfg->samplerate_out <= 8000) {
-      cod_info->sfb_lmax = 17;
-      cod_info->sfb_smin = 9;
-      cod_info->psy_lmax = 17;
+      cod_info->granule.sfb_lmax = SBPSY_l_8KHZ;
+      cod_info->granule.sfb_smin = SBPSY_s_8KHZ;
+      cod_info->granule.psy_lmax = SBPSY_l_8KHZ;
     }
     else {
-      cod_info->sfb_lmax = SBPSY_l;
-      cod_info->sfb_smin = SBPSY_s;
-      cod_info->psy_lmax = gfc->sv_qnt.sfb21_extra ? SBMAX_l : SBPSY_l;
+      cod_info->granule.sfb_lmax = SBPSY_l;
+      cod_info->granule.sfb_smin = SBPSY_s;
+      cod_info->granule.psy_lmax = gfc->sv_qnt.sfb21_extra ? SBMAX_l : SBPSY_l;
     }
-    cod_info->psymax = cod_info->psy_lmax;
-    cod_info->sfbmax = cod_info->sfb_lmax;
-    cod_info->sfbdivide = 11;
+    cod_info->granule.psymax = cod_info->granule.psy_lmax;
+    cod_info->granule.sfbmax = cod_info->granule.sfb_lmax;
+    cod_info->granule.sfbdivide = 11;
     for (sfb = 0; sfb < SBMAX_l; sfb++) {
-        cod_info->width[sfb]
+        cod_info->granule.width[sfb]
             = gfc->scalefac_band.l[sfb + 1] - gfc->scalefac_band.l[sfb];
-        cod_info->window[sfb] = 3; /* which is always 0. */
+        cod_info->granule.window[sfb] = 3; /* which is always 0. */
     }
-    if (cod_info->block_type == SHORT_TYPE) {
-        FLOAT   ixwork[576];
+    if (cod_info->granule.block_type == SHORT_TYPE) {
+        FLOAT   ixwork[SAMPLES_PER_GRANULE];
         FLOAT  *ix;
 
-        cod_info->sfb_smin = 0;
-        cod_info->sfb_lmax = 0;
-        if (cod_info->mixed_block_flag) {
+        cod_info->granule.sfb_smin = 0;
+        cod_info->granule.sfb_lmax = 0;
+        if (cod_info->granule.mixed_block_flag) {
             /*
              *  MPEG-1:      sfbs 0-7 long block, 3-12 short blocks
              *  MPEG-2(.5):  sfbs 0-5 long block, 3-12 short blocks
              */
-            cod_info->sfb_smin = 3;
-            cod_info->sfb_lmax = cfg->mode_gr * 2 + 4;
+            cod_info->granule.sfb_smin = 3;
+            cod_info->granule.sfb_lmax = cfg->mode_gr * 2 + 4;
         }
         if (cfg->samplerate_out <= 8000) {
-            cod_info->psymax
-                = cod_info->sfb_lmax
-                + 3 * (9 - cod_info->sfb_smin);
-            cod_info->sfbmax = cod_info->sfb_lmax + 3 * (9 - cod_info->sfb_smin);
+            cod_info->granule.psymax
+                = cod_info->granule.sfb_lmax
+                + 3 * (SBPSY_s_8KHZ - cod_info->granule.sfb_smin);
+            cod_info->granule.sfbmax
+                = cod_info->granule.sfb_lmax + 3 * (SBPSY_s_8KHZ - cod_info->granule.sfb_smin);
         }
         else {
-            cod_info->psymax
-                = cod_info->sfb_lmax
-                + 3 * ((gfc->sv_qnt.sfb21_extra ? SBMAX_s : SBPSY_s) - cod_info->sfb_smin);
-            cod_info->sfbmax = cod_info->sfb_lmax + 3 * (SBPSY_s - cod_info->sfb_smin);
+            cod_info->granule.psymax
+                = cod_info->granule.sfb_lmax
+                + 3 * ((gfc->sv_qnt.sfb21_extra ? SBMAX_s : SBPSY_s) - cod_info->granule.sfb_smin);
+            cod_info->granule.sfbmax
+                = cod_info->granule.sfb_lmax + 3 * (SBPSY_s - cod_info->granule.sfb_smin);
         }
-        cod_info->sfbdivide = cod_info->sfbmax - 18;
-        cod_info->psy_lmax = cod_info->sfb_lmax;
+        cod_info->granule.sfbdivide = cod_info->granule.sfbmax - 18;
+        cod_info->granule.psy_lmax = cod_info->granule.sfb_lmax;
         /* re-order the short blocks, for more efficient encoding below */
         /* By Takehiro TOMINAGA */
         /*
@@ -309,9 +299,9 @@ init_outer_loop(lame_internal_flags const *gfc, gr_info * const cod_info)
            Within each window, the quantized values are then arranged in
            order of increasing frequency...
          */
-        ix = &cod_info->xr[gfc->scalefac_band.l[cod_info->sfb_lmax]];
-        memcpy(ixwork, cod_info->xr, 576 * sizeof(FLOAT));
-        for (sfb = cod_info->sfb_smin; sfb < SBMAX_s; sfb++) {
+        ix = &cod_info->granule.xr[gfc->scalefac_band.l[cod_info->granule.sfb_lmax]];
+        memcpy(ixwork, cod_info->granule.xr, sizeof(ixwork));
+        for (sfb = cod_info->granule.sfb_smin; sfb < SBMAX_s; sfb++) {
             int const start = gfc->scalefac_band.s[sfb];
             int const end = gfc->scalefac_band.s[sfb + 1];
             int     window, l;
@@ -322,29 +312,30 @@ init_outer_loop(lame_internal_flags const *gfc, gr_info * const cod_info)
             }
         }
 
-        j = cod_info->sfb_lmax;
-        for (sfb = cod_info->sfb_smin; sfb < SBMAX_s; sfb++) {
-            cod_info->width[j] = cod_info->width[j + 1] = cod_info->width[j + 2]
+        j = cod_info->granule.sfb_lmax;
+        for (sfb = cod_info->granule.sfb_smin; sfb < SBMAX_s; sfb++) {
+            cod_info->granule.width[j] = cod_info->granule.width[j + 1]
+                = cod_info->granule.width[j + 2]
                 = gfc->scalefac_band.s[sfb + 1] - gfc->scalefac_band.s[sfb];
-            cod_info->window[j] = 0;
-            cod_info->window[j + 1] = 1;
-            cod_info->window[j + 2] = 2;
+            cod_info->granule.window[j] = 0;
+            cod_info->granule.window[j + 1] = 1;
+            cod_info->granule.window[j + 2] = 2;
             j += 3;
         }
     }
 
-    cod_info->count1bits = 0;
-    cod_info->sfb_partition_table = nr_of_sfb_block[0][0];
-    cod_info->slen[0] = 0;
-    cod_info->slen[1] = 0;
-    cod_info->slen[2] = 0;
-    cod_info->slen[3] = 0;
+    cod_info->huffman.count1bits = 0;
+    cod_info->quant.sfb_partition_table = nr_of_sfb_block[0][0];
+    cod_info->quant.slen[0] = 0;
+    cod_info->quant.slen[1] = 0;
+    cod_info->quant.slen[2] = 0;
+    cod_info->quant.slen[3] = 0;
 
-    cod_info->max_nonzero_coeff = 575;
+    cod_info->granule.max_nonzero_coeff = 575;
 
     /*  fresh scalefactors are all zero
      */
-    memset(cod_info->scalefac, 0, sizeof(cod_info->scalefac));
+    memset(cod_info->quant.scalefac, 0, sizeof(cod_info->quant.scalefac));
 
     if (cfg->vbr != vbr_mt && cfg->vbr != vbr_mtrh && cfg->vbr != vbr_abr && cfg->vbr != vbr_off) {
         psfb21_analogsilence(gfc, cod_info);
@@ -372,16 +363,15 @@ typedef enum {
 
 static int
 bin_search_StepSize(lame_internal_flags * const gfc, gr_info * const cod_info,
-                    int desired_rate, const int ch, const FLOAT xrpow[576])
+                    int desired_rate, const int ch, const FLOAT xrpow[SAMPLES_PER_GRANULE])
 {
-    DEBUGF(gfc,__FUNCTION__);
     int     nBits;
     int     CurrentStep = gfc->sv_qnt.CurrentStep[ch];
     int     flag_GoneOver = 0;
     int const start = gfc->sv_qnt.OldValue[ch];
     binsearchDirection_t Direction = BINSEARCH_NONE;
-    cod_info->global_gain = start;
-    desired_rate -= cod_info->part2_length;
+    cod_info->quant.global_gain = start;
+    desired_rate -= cod_info->quant.part2_length;
 
     assert(CurrentStep);
     for (;;) {
@@ -411,27 +401,27 @@ bin_search_StepSize(lame_internal_flags * const gfc, gr_info * const cod_info,
             Direction = BINSEARCH_DOWN;
             step = -CurrentStep;
         }
-        cod_info->global_gain += step;
-        if (cod_info->global_gain < 0) {
-            cod_info->global_gain = 0;
+        cod_info->quant.global_gain += step;
+        if (cod_info->quant.global_gain < 0) {
+            cod_info->quant.global_gain = 0;
             flag_GoneOver = 1;
         }
-        if (cod_info->global_gain > 255) {
-            cod_info->global_gain = 255;
+        if (cod_info->quant.global_gain > GLOBAL_GAIN_MAX) {
+            cod_info->quant.global_gain = GLOBAL_GAIN_MAX;
             flag_GoneOver = 1;
         }
     }
 
-    assert(cod_info->global_gain >= 0);
-    assert(cod_info->global_gain < 256);
+    assert(cod_info->quant.global_gain >= 0);
+    assert(cod_info->quant.global_gain <= GLOBAL_GAIN_MAX);
 
-    while (nBits > desired_rate && cod_info->global_gain < 255) {
-        cod_info->global_gain++;
+    while (nBits > desired_rate && cod_info->quant.global_gain < GLOBAL_GAIN_MAX) {
+        cod_info->quant.global_gain++;
         nBits = count_bits(gfc, xrpow, cod_info, 0);
     }
-    gfc->sv_qnt.CurrentStep[ch] = (start - cod_info->global_gain >= 4) ? 4 : 2;
-    gfc->sv_qnt.OldValue[ch] = cod_info->global_gain;
-    cod_info->part2_3_length = nBits;
+    gfc->sv_qnt.CurrentStep[ch] = (start - cod_info->quant.global_gain >= 4) ? 4 : 2;
+    gfc->sv_qnt.OldValue[ch] = cod_info->quant.global_gain;
+    cod_info->huffman.part2_3_length = nBits;
     return nBits;
 }
 
@@ -450,7 +440,6 @@ bin_search_StepSize(lame_internal_flags * const gfc, gr_info * const cod_info,
 static int
 floatcompare(const void *v1, const void *v2)
 {
-    DEBUGF(gfc,__FUNCTION__);
     const FLOAT *const a = v1, *const b = v2;
     if (*a > *b)
         return 1;
@@ -463,31 +452,31 @@ static void
 trancate_smallspectrums(lame_internal_flags const *gfc,
                         gr_info * const gi, const FLOAT * const l3_xmin, FLOAT * const work)
 {
-    DEBUGF(gfc,__FUNCTION__);
     int     sfb, j, width;
     FLOAT   distort[SFBMAX];
     calc_noise_result dummy;
 
-    if ((!(gfc->sv_qnt.substep_shaping & 4) && gi->block_type == SHORT_TYPE)
-        || gfc->sv_qnt.substep_shaping & 0x80)
+    if ((!(gfc->sv_qnt.substep_shaping & SUBSTEP_SHORT_BLOCKS)
+         && gi->granule.block_type == SHORT_TYPE)
+        || gfc->sv_qnt.substep_shaping & SUBSTEP_RESV_FULL)
         return;
     (void) calc_noise(gi, l3_xmin, distort, &dummy, 0);
-    for (j = 0; j < 576; j++) {
+    for (j = 0; j < SAMPLES_PER_GRANULE; j++) {
         FLOAT   xr = 0.0;
-        if (gi->l3_enc[j] != 0)
-            xr = fabs(gi->xr[j]);
+        if (gi->quant.l3_enc[j] != 0)
+            xr = fabs(gi->granule.xr[j]);
         work[j] = xr;
     }
 
     j = 0;
     sfb = 8;
-    if (gi->block_type == SHORT_TYPE)
+    if (gi->granule.block_type == SHORT_TYPE)
         sfb = 6;
     do {
         FLOAT   allowedNoise, trancateThreshold;
         int     nsame, start;
 
-        width = gi->width[sfb];
+        width = gi->granule.width[sfb];
         j += width;
         if (distort[sfb] >= 1.0)
             continue;
@@ -517,21 +506,13 @@ trancate_smallspectrums(lame_internal_flags const *gfc,
         if (EQ(trancateThreshold, 0.0))
             continue;
 
-/*      printf("%e %e %e\n", */
-/*             trancateThreshold/l3_xmin[sfb], */
-/*             trancateThreshold/(l3_xmin[sfb]*start), */
-/*             trancateThreshold/(l3_xmin[sfb]*(start+width)) */
-/*          ); */
-/*      if (trancateThreshold > 1000*l3_xmin[sfb]*start) */
-/*          trancateThreshold = 1000*l3_xmin[sfb]*start; */
-
         do {
-            if (fabs(gi->xr[j - width]) <= trancateThreshold)
-                gi->l3_enc[j - width] = 0;
+            if (fabs(gi->granule.xr[j - width]) <= trancateThreshold)
+                gi->quant.l3_enc[j - width] = 0;
         } while (--width > 0);
-    } while (++sfb < gi->psymax);
+    } while (++sfb < gi->granule.psymax);
 
-    gi->part2_3_length = noquant_count_bits(gfc, gi, 0);
+    gi->huffman.part2_3_length = noquant_count_bits(gfc, gi, 0);
 }
 
 
@@ -549,12 +530,11 @@ trancate_smallspectrums(lame_internal_flags const *gfc,
 inline static int
 loop_break(const gr_info * const cod_info)
 {
-    DEBUGF(gfc,__FUNCTION__);
     int     sfb;
 
-    for (sfb = 0; sfb < cod_info->sfbmax; sfb++)
-        if (cod_info->scalefac[sfb]
-            + cod_info->subblock_gain[cod_info->window[sfb]] == 0)
+    for (sfb = 0; sfb < cod_info->granule.sfbmax; sfb++)
+        if (cod_info->quant.scalefac[sfb]
+            + cod_info->quant.subblock_gain[cod_info->granule.window[sfb]] == 0)
             return 0;
 
     return 1;
@@ -584,10 +564,9 @@ penalties(double noise)
 static double
 get_klemm_noise(const FLOAT * distort, const gr_info * const gi)
 {
-    DEBUGF(gfc,__FUNCTION__);
     int     sfb;
     double  klemm_noise = 1E-37;
-    for (sfb = 0; sfb < gi->psymax; sfb++)
+    for (sfb = 0; sfb < gi->granule.psymax; sfb++)
         klemm_noise += penalties(distort[sfb]);
 
     return Max(1e-20, klemm_noise);
@@ -598,7 +577,6 @@ quant_compare(const int quant_comp,
               const calc_noise_result * const best,
               calc_noise_result * const calc, const gr_info * const gi, const FLOAT * distort)
 {
-    DEBUGF(gfc,__FUNCTION__);
     /*
        noise is given in decibels (dB) relative to masking thesholds.
 
@@ -636,7 +614,7 @@ quant_compare(const int quant_comp,
 
     case 8:
         calc->max_noise = get_klemm_noise(distort, gi);
-        /*lint --fallthrough */
+        /* fall through */
     case 1:
         better = calc->max_noise < best->max_noise;
         break;
@@ -699,6 +677,32 @@ quant_compare(const int quant_comp,
 
 
 
+/** \internal \brief 2^(3/8): xrpow grows by this for one scalefactor step when steps are 1.5 dB. */
+#define IFQSTEP34_FINE   1.29683955465100964055
+/** \internal \brief 2^(3/4): the same when steps are 3 dB (scalefac_scale set). */
+#define IFQSTEP34_COARSE 1.68179283050742922612
+
+/**
+ * \internal
+ * \brief Amplifies the xrpow values of one band, and keeps the largest value
+ *        of the granule up to date.
+ * \param xr         the first xrpow value of the band.
+ * \param width      the number of values in the band.
+ * \param amp        the factor.
+ * \param xrpow_max  the largest xrpow value of the granule.
+ */
+static inline void
+amp_band(FLOAT * xr, int width, FLOAT amp, FLOAT * xrpow_max)
+{
+    int     l;
+
+    for (l = 0; l < width; l++) {
+        xr[l] *= amp;
+        if (xr[l] > *xrpow_max)
+            *xrpow_max = xr[l];
+    }
+}
+
 /*************************************************************************
  *
  *          amp_scalefac_bands()
@@ -731,41 +735,32 @@ quant_compare(const int quant_comp,
  *************************************************************************/
 static void
 amp_scalefac_bands(lame_internal_flags * gfc,
-                   gr_info * const cod_info, FLOAT const *distort, FLOAT xrpow[576], int bRefine)
+                   gr_info * const cod_info, FLOAT const *distort, FLOAT xrpow[SAMPLES_PER_GRANULE])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     int     j, sfb;
     FLOAT   ifqstep34, trigger;
-    int     noise_shaping_amp;
 
-    if (cod_info->scalefac_scale == 0) {
-        ifqstep34 = 1.29683955465100964055; /* 2**(.75*.5) */
+    if (cod_info->quant.scalefac_scale == 0) {
+        ifqstep34 = IFQSTEP34_FINE;
     }
     else {
-        ifqstep34 = 1.68179283050742922612; /* 2**(.75*1) */
+        ifqstep34 = IFQSTEP34_COARSE;
     }
 
     /* compute maximum value of distort[]  */
     trigger = 0;
-    for (sfb = 0; sfb < cod_info->sfbmax; sfb++) {
+    for (sfb = 0; sfb < cod_info->granule.sfbmax; sfb++) {
         if (trigger < distort[sfb])
             trigger = distort[sfb];
     }
 
-    noise_shaping_amp = cfg->noise_shaping_amp;
-    if (noise_shaping_amp == 3) {
-        if (bRefine == 1)
-            noise_shaping_amp = 2;
-        else
-            noise_shaping_amp = 1;
-    }
-    switch (noise_shaping_amp) {
-    case 2:
+    switch (cfg->noise_shaping_amp) {
+    case NS_AMP_ONE_BAND:
         /* amplify exactly 1 band */
         break;
 
-    case 1:
+    case NS_AMP_HALF_DB:
         /* amplify bands within 50% of max (on db scale) */
         if (trigger > 1.0)
             trigger = pow(trigger, .5);
@@ -773,7 +768,7 @@ amp_scalefac_bands(lame_internal_flags * gfc,
             trigger *= .95;
         break;
 
-    case 0:
+    case NS_AMP_ISO:
     default:
         /* ISO algorithm.  amplify all bands with distort>1 */
         if (trigger > 1.0)
@@ -784,26 +779,22 @@ amp_scalefac_bands(lame_internal_flags * gfc,
     }
 
     j = 0;
-    for (sfb = 0; sfb < cod_info->sfbmax; sfb++) {
-        int const width = cod_info->width[sfb];
-        int     l;
+    for (sfb = 0; sfb < cod_info->granule.sfbmax; sfb++) {
+        int const width = cod_info->granule.width[sfb];
         j += width;
         if (distort[sfb] < trigger)
             continue;
 
-        if (gfc->sv_qnt.substep_shaping & 2) {
+        if (gfc->sv_qnt.substep_shaping & SUBSTEP_HALF_STEP) {
             gfc->sv_qnt.pseudohalf[sfb] = !gfc->sv_qnt.pseudohalf[sfb];
-            if (!gfc->sv_qnt.pseudohalf[sfb] && cfg->noise_shaping_amp == 2)
+            if (!gfc->sv_qnt.pseudohalf[sfb] && cfg->noise_shaping_amp == NS_AMP_ONE_BAND)
                 return;
         }
-        cod_info->scalefac[sfb]++;
-        for (l = -width; l < 0; l++) {
-            xrpow[j + l] *= ifqstep34;
-            if (xrpow[j + l] > cod_info->xrpow_max)
-                cod_info->xrpow_max = xrpow[j + l];
-        }
+        cod_info->quant.scalefac[sfb]++;
+        amp_band(xrpow + j - width, width, ifqstep34,
+                 &cod_info->quant.xrpow_max);
 
-        if (cfg->noise_shaping_amp == 2)
+        if (cfg->noise_shaping_amp == NS_AMP_ONE_BAND)
             return;
     }
 }
@@ -819,31 +810,26 @@ amp_scalefac_bands(lame_internal_flags * gfc,
  *************************************************************************/
 
 static void
-inc_scalefac_scale(gr_info * const cod_info, FLOAT xrpow[576])
+inc_scalefac_scale(gr_info * const cod_info, FLOAT xrpow[SAMPLES_PER_GRANULE])
 {
-    DEBUGF(gfc,__FUNCTION__);
-    int     l, j, sfb;
-    const FLOAT ifqstep34 = 1.29683955465100964055;
+    int     j, sfb;
 
     j = 0;
-    for (sfb = 0; sfb < cod_info->sfbmax; sfb++) {
-        int const width = cod_info->width[sfb];
-        int     s = cod_info->scalefac[sfb];
-        if (cod_info->preflag)
+    for (sfb = 0; sfb < cod_info->granule.sfbmax; sfb++) {
+        int const width = cod_info->granule.width[sfb];
+        int     s = cod_info->quant.scalefac[sfb];
+        if (cod_info->quant.preflag)
             s += pretab[sfb];
         j += width;
         if (s & 1) {
             s++;
-            for (l = -width; l < 0; l++) {
-                xrpow[j + l] *= ifqstep34;
-                if (xrpow[j + l] > cod_info->xrpow_max)
-                    cod_info->xrpow_max = xrpow[j + l];
-            }
+            amp_band(xrpow + j - width, width, IFQSTEP34_FINE,
+                     &cod_info->quant.xrpow_max);
         }
-        cod_info->scalefac[sfb] = s >> 1;
+        cod_info->quant.scalefac[sfb] = s >> 1;
     }
-    cod_info->preflag = 0;
-    cod_info->scalefac_scale = 1;
+    cod_info->quant.preflag = 0;
+    cod_info->quant.scalefac_scale = 1;
 }
 
 
@@ -859,27 +845,27 @@ inc_scalefac_scale(gr_info * const cod_info, FLOAT xrpow[576])
  *************************************************************************/
 
 static int
-inc_subblock_gain(const lame_internal_flags * const gfc, gr_info * const cod_info, FLOAT xrpow[576])
+inc_subblock_gain(const lame_internal_flags * const gfc, gr_info * const cod_info, FLOAT xrpow[SAMPLES_PER_GRANULE])
 {
-    DEBUGF(gfc,__FUNCTION__);
     int     sfb, window;
-    int    *const scalefac = cod_info->scalefac;
+    int    *const scalefac = cod_info->quant.scalefac;
 
     /* subbloc_gain can't do anything in the long block region */
-    for (sfb = 0; sfb < cod_info->sfb_lmax; sfb++) {
+    for (sfb = 0; sfb < cod_info->granule.sfb_lmax; sfb++) {
         if (scalefac[sfb] >= 16)
             return 1;
     }
 
     for (window = 0; window < 3; window++) {
-        int     s1, s2, l, j;
+        int     s1, s2, j;
         s1 = s2 = 0;
 
-        for (sfb = cod_info->sfb_lmax + window; sfb < cod_info->sfbdivide; sfb += 3) {
+        for (sfb = cod_info->granule.sfb_lmax + window; sfb < cod_info->granule.sfbdivide;
+             sfb += 3) {
             if (s1 < scalefac[sfb])
                 s1 = scalefac[sfb];
         }
-        for (; sfb < cod_info->sfbmax; sfb += 3) {
+        for (; sfb < cod_info->granule.sfbmax; sfb += 3) {
             if (s2 < scalefac[sfb])
                 s2 = scalefac[sfb];
         }
@@ -887,21 +873,21 @@ inc_subblock_gain(const lame_internal_flags * const gfc, gr_info * const cod_inf
         if (s1 < 16 && s2 < 8)
             continue;
 
-        if (cod_info->subblock_gain[window] >= 7)
+        if (cod_info->quant.subblock_gain[window] >= 7)
             return 1;
 
         /* even though there is no scalefactor for sfb12
          * subblock gain affects upper frequencies too, that's why
          * we have to go up to SBMAX_s
          */
-        cod_info->subblock_gain[window]++;
-        j = gfc->scalefac_band.l[cod_info->sfb_lmax];
-        for (sfb = cod_info->sfb_lmax + window; sfb < cod_info->sfbmax; sfb += 3) {
+        cod_info->quant.subblock_gain[window]++;
+        j = gfc->scalefac_band.l[cod_info->granule.sfb_lmax];
+        for (sfb = cod_info->granule.sfb_lmax + window; sfb < cod_info->granule.sfbmax; sfb += 3) {
             FLOAT   amp;
-            int const width = cod_info->width[sfb];
+            int const width = cod_info->granule.width[sfb];
             int     s = scalefac[sfb];
             assert(s >= 0);
-            s = s - (4 >> cod_info->scalefac_scale);
+            s = s - (4 >> cod_info->quant.scalefac_scale);
             if (s >= 0) {
                 scalefac[sfb] = s;
                 j += width * 3;
@@ -910,26 +896,27 @@ inc_subblock_gain(const lame_internal_flags * const gfc, gr_info * const cod_inf
 
             scalefac[sfb] = 0;
             {
-                int const gain = 210 + (s << (cod_info->scalefac_scale + 1));
+                /* s is negative here (the s >= 0 case continued above), so the
+                   original s << (scalefac_scale + 1) was a shift of a negative
+                   value. The intent is s * 2^(scalefac_scale + 1); expressing it
+                   as a multiply by a power of two is defined and value-identical
+                   (the small negative s cannot overflow). */
+                int const gain
+                    = GLOBAL_GAIN_UNITY + s * (1 << (cod_info->quant.scalefac_scale + 1));
                 amp = IPOW20(gain);
             }
             j += width * (window + 1);
-            for (l = -width; l < 0; l++) {
-                xrpow[j + l] *= amp;
-                if (xrpow[j + l] > cod_info->xrpow_max)
-                    cod_info->xrpow_max = xrpow[j + l];
-            }
+            amp_band(xrpow + j - width, width, amp,
+                     &cod_info->quant.xrpow_max);
             j += width * (3 - window - 1);
         }
 
         {
-            FLOAT const amp = IPOW20(202);
-            j += cod_info->width[sfb] * (window + 1);
-            for (l = -cod_info->width[sfb]; l < 0; l++) {
-                xrpow[j + l] *= amp;
-                if (xrpow[j + l] > cod_info->xrpow_max)
-                    cod_info->xrpow_max = xrpow[j + l];
-            }
+            FLOAT const amp = IPOW20(GLOBAL_GAIN_UNITY - 8); /* one subblock gain step */
+            j += cod_info->granule.width[sfb] * (window + 1);
+            amp_band(xrpow + j - cod_info->granule.width[sfb],
+                     cod_info->granule.width[sfb], amp,
+                     &cod_info->quant.xrpow_max);
         }
     }
     return 0;
@@ -954,13 +941,12 @@ inc_subblock_gain(const lame_internal_flags * const gfc, gr_info * const cod_inf
  ********************************************************************/
 inline static int
 balance_noise(lame_internal_flags * gfc,
-              gr_info * const cod_info, FLOAT const *distort, FLOAT xrpow[576], int bRefine)
+              gr_info * const cod_info, FLOAT const *distort, FLOAT xrpow[SAMPLES_PER_GRANULE])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     int     status;
 
-    amp_scalefac_bands(gfc, cod_info, distort, xrpow, bRefine);
+    amp_scalefac_bands(gfc, cod_info, distort, xrpow);
 
     /* check to make sure we have not amplified too much
      * loop_break returns 0 if there is an unamplified scalefac
@@ -985,12 +971,12 @@ balance_noise(lame_internal_flags * gfc,
      */
     if (cfg->noise_shaping > 1) {
         memset(&gfc->sv_qnt.pseudohalf[0], 0, sizeof(gfc->sv_qnt.pseudohalf));
-        if (!cod_info->scalefac_scale) {
+        if (!cod_info->quant.scalefac_scale) {
             inc_scalefac_scale(cod_info, xrpow);
             status = 0;
         }
         else {
-            if (cod_info->block_type == SHORT_TYPE && cfg->subblock_gain > 0) {
+            if (cod_info->granule.block_type == SHORT_TYPE && cfg->subblock_gain > 0) {
                 status = inc_subblock_gain(gfc, cod_info, xrpow)
                     || loop_break(cod_info);
             }
@@ -1003,6 +989,32 @@ balance_noise(lame_internal_flags * gfc,
     return !status;
 }
 
+
+
+/**
+ * \internal
+ * \brief Raises the global gain until the granule needs at most \a limit bits.
+ *
+ * Each step quantizes the granule again and stores its size in
+ * part2_3_length. The gain stops one above \a maxggain at most.
+ *
+ * \param gfc         the encoder.
+ * \param xrpow       the spectrum, raised to the power 3/4.
+ * \param gi          the granule; its global gain and size change.
+ * \param prev_noise  the noise cache of count_bits().
+ * \param limit       the most bits the granule may need.
+ * \param maxggain    the largest global gain allowed.
+ * \return 1 if the granule fits at a gain of \a maxggain or less, else 0.
+ */
+inline static int
+raise_gain_until_fits(lame_internal_flags const *gfc, FLOAT const *xrpow, gr_info * gi,
+                      calc_noise_data * prev_noise, int limit, int maxggain)
+{
+    while ((gi->huffman.part2_3_length = count_bits(gfc, xrpow, gi, prev_noise)) > limit
+           && gi->quant.global_gain <= maxggain)
+        gi->quant.global_gain++;
+    return gi->quant.global_gain <= maxggain;
+}
 
 
 /************************************************************************
@@ -1025,29 +1037,39 @@ balance_noise(lame_internal_flags * gfc,
 
 static int
 outer_loop(lame_internal_flags * gfc, gr_info * const cod_info, const FLOAT * const l3_xmin, /* allowed distortion */
-           FLOAT xrpow[576], /* coloured magnitudes of spectral */
+           FLOAT xrpow[SAMPLES_PER_GRANULE], /* coloured magnitudes of spectral */
            const int ch, const int targ_bits)
 {                       /* maximum allowed bits */
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
-    gr_info cod_info_w;
-    FLOAT   save_xrpow[576];
-    FLOAT   distort[SFBMAX];
+    int const restore_xrpow = (cfg->vbr == vbr_rh || cfg->vbr == vbr_mtrh || cfg->vbr == vbr_mt);
+    STACKHACK_ARRAY(gr_huffman, best_huffman, [1]); /* Arduino */
+#define best_huffman ((*best_huffman_ptr)[0])
+    STACKHACK_ARRAY(gr_quant, best_quant, [1]); /* Arduino */
+#define best_quant ((*best_quant_ptr)[0])
+    int     best_is_current;
+    STACKHACK_ARRAY(FLOAT, save_xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
+#define save_xrpow (*save_xrpow_ptr)
+    STACKHACK_ARRAY(FLOAT, distort, [SFBMAX]); /* Arduino */
+#define distort (*distort_ptr)
     calc_noise_result best_noise_info;
     int     huff_bits;
     int     better;
     int     age;
-    calc_noise_data prev_noise;
+    STACKHACK_ARRAY(calc_noise_data, prev_noise, [1]); /* Arduino */
+#define prev_noise ((*prev_noise_ptr)[0])
     int     best_part2_3_length = 9999999;
-    int     bEndOfSearch = 0;
-    int     bRefine = 0;
-    int     best_ggain_pass1 = 0;
 
     (void) bin_search_StepSize(gfc, cod_info, targ_bits, ch, xrpow);
 
-    if (!cfg->noise_shaping)
+    if (!cfg->noise_shaping) {
         /* fast mode, no noise shaping, we are ready */
+        STACKHACK_FREE(prev_noise);
+        STACKHACK_FREE(distort);
+        STACKHACK_FREE(save_xrpow);
+        STACKHACK_FREE(best_quant);
+        STACKHACK_FREE(best_huffman);
         return 100;     /* default noise_info.over_count */
+    }
 
     memset(&prev_noise, 0, sizeof(calc_noise_data));
 
@@ -1055,163 +1077,144 @@ outer_loop(lame_internal_flags * gfc, gr_info * const cod_info, const FLOAT * co
     /* compute the distortion in this quantization */
     /* coefficients and thresholds both l/r (or both mid/side) */
     (void) calc_noise(cod_info, l3_xmin, distort, &best_noise_info, &prev_noise);
-    best_noise_info.bits = cod_info->part2_3_length;
+    best_noise_info.bits = cod_info->huffman.part2_3_length;
 
-    cod_info_w = *cod_info;
+    /* the trials change cod_info in place; the best one so far is kept as
+       the two pieces a trial changes */
+    best_huffman = cod_info->huffman;
+    best_quant = cod_info->quant;
+    best_is_current = 1;
     age = 0;
-    /* if (cfg->vbr == vbr_rh || cfg->vbr == vbr_mtrh) */
-    memcpy(save_xrpow, xrpow, sizeof(FLOAT) * 576);
+    if (restore_xrpow)
+        memcpy(save_xrpow, xrpow, sizeof(save_xrpow));
 
-    while (!bEndOfSearch) {
-        /* BEGIN MAIN LOOP */
-        do {
-            calc_noise_result noise_info;
-            int     search_limit;
-            int     maxggain = 255;
+    /* BEGIN MAIN LOOP */
+    do {
+        calc_noise_result noise_info;
+        int     search_limit;
+        int     maxggain = GLOBAL_GAIN_MAX;
 
-            /* When quantization with no distorted bands is found,
-             * allow up to X new unsuccesful tries in serial. This
-             * gives us more possibilities for different quant_compare modes.
-             * Much more than 3 makes not a big difference, it is only slower.
-             */
+        /* When quantization with no distorted bands is found,
+         * allow up to X new unsuccesful tries in serial. This
+         * gives us more possibilities for different quant_compare modes.
+         * Much more than 3 makes not a big difference, it is only slower.
+         */
 
-            if (gfc->sv_qnt.substep_shaping & 2) {
-                search_limit = 20;
-            }
-            else {
-                search_limit = 3;
-            }
-
-
-
-            /* Check if the last scalefactor band is distorted.
-             * in VBR mode we can't get rid of the distortion, so quit now
-             * and VBR mode will try again with more bits.
-             * (makes a 10% speed increase, the files I tested were
-             * binary identical, 2000/05/20 Robert Hegemann)
-             * distort[] > 1 means noise > allowed noise
-             */
-            if (gfc->sv_qnt.sfb21_extra) {
-                if (distort[cod_info_w.sfbmax] > 1.0)
-                    break;
-                if (cod_info_w.block_type == SHORT_TYPE
-                    && (distort[cod_info_w.sfbmax + 1] > 1.0
-                        || distort[cod_info_w.sfbmax + 2] > 1.0))
-                    break;
-            }
-
-            /* try a new scalefactor conbination on cod_info_w */
-            if (balance_noise(gfc, &cod_info_w, distort, xrpow, bRefine) == 0)
-                break;
-            if (cod_info_w.scalefac_scale)
-                maxggain = 254;
-
-            /* inner_loop starts with the initial quantization step computed above
-             * and slowly increases until the bits < huff_bits.
-             * Thus it is important not to start with too large of an inital
-             * quantization step.  Too small is ok, but inner_loop will take longer
-             */
-            huff_bits = targ_bits - cod_info_w.part2_length;
-            if (huff_bits <= 0)
-                break;
-
-            /*  increase quantizer stepsize until needed bits are below maximum
-             */
-            while ((cod_info_w.part2_3_length
-                    = count_bits(gfc, xrpow, &cod_info_w, &prev_noise)) > huff_bits
-                   && cod_info_w.global_gain <= maxggain)
-                cod_info_w.global_gain++;
-
-            if (cod_info_w.global_gain > maxggain)
-                break;
-
-            if (best_noise_info.over_count == 0) {
-
-                while ((cod_info_w.part2_3_length
-                        = count_bits(gfc, xrpow, &cod_info_w, &prev_noise)) > best_part2_3_length
-                       && cod_info_w.global_gain <= maxggain)
-                    cod_info_w.global_gain++;
-
-                if (cod_info_w.global_gain > maxggain)
-                    break;
-            }
-
-            /* compute the distortion in this quantization */
-            (void) calc_noise(&cod_info_w, l3_xmin, distort, &noise_info, &prev_noise);
-            noise_info.bits = cod_info_w.part2_3_length;
-
-            /* check if this quantization is better
-             * than our saved quantization */
-            if (cod_info->block_type != SHORT_TYPE) /* NORM, START or STOP type */
-                better = cfg->quant_comp;
-            else
-                better = cfg->quant_comp_short;
-
-
-            better = quant_compare(better, &best_noise_info, &noise_info, &cod_info_w, distort);
-
-
-            /* save data so we can restore this quantization later */
-            if (better) {
-                best_part2_3_length = cod_info->part2_3_length;
-                best_noise_info = noise_info;
-                *cod_info = cod_info_w;
-                age = 0;
-                /* save data so we can restore this quantization later */
-                /*if (cfg->vbr == vbr_rh || cfg->vbr == vbr_mtrh) */  {
-                    /* store for later reuse */
-                    memcpy(save_xrpow, xrpow, sizeof(FLOAT) * 576);
-                }
-            }
-            else {
-                /* early stop? */
-                if (cfg->full_outer_loop == 0) {
-                    if (++age > search_limit && best_noise_info.over_count == 0)
-                        break;
-                    if ((cfg->noise_shaping_amp == 3) && bRefine && age > 30)
-                        break;
-                    if ((cfg->noise_shaping_amp == 3) && bRefine &&
-                        (cod_info_w.global_gain - best_ggain_pass1) > 15)
-                        break;
-                }
-            }
-        }
-        while ((cod_info_w.global_gain + cod_info_w.scalefac_scale) < 255);
-
-        if (cfg->noise_shaping_amp == 3) {
-            if (!bRefine) {
-                /* refine search */
-                cod_info_w = *cod_info;
-                memcpy(xrpow, save_xrpow, sizeof(FLOAT) * 576);
-                age = 0;
-                best_ggain_pass1 = cod_info_w.global_gain;
-
-                bRefine = 1;
-            }
-            else {
-                /* search already refined, stop */
-                bEndOfSearch = 1;
-            }
-
+        if (gfc->sv_qnt.substep_shaping & SUBSTEP_HALF_STEP) {
+            search_limit = 20;
         }
         else {
-            bEndOfSearch = 1;
+            search_limit = 3;
+        }
+
+
+
+        /* Check if the last scalefactor band is distorted.
+         * in VBR mode we can't get rid of the distortion, so quit now
+         * and VBR mode will try again with more bits.
+         * (makes a 10% speed increase, the files I tested were
+         * binary identical, 2000/05/20 Robert Hegemann)
+         * distort[] > 1 means noise > allowed noise
+         */
+        if (gfc->sv_qnt.sfb21_extra) {
+            if (distort[cod_info->granule.sfbmax] > 1.0)
+                break;
+            if (cod_info->granule.block_type == SHORT_TYPE
+                && (distort[cod_info->granule.sfbmax + 1] > 1.0
+                    || distort[cod_info->granule.sfbmax + 2] > 1.0))
+                break;
+        }
+
+        /* try a new scalefactor conbination on cod_info */
+        best_is_current = 0;
+        if (balance_noise(gfc, cod_info, distort, xrpow) == 0)
+            break;
+        if (cod_info->quant.scalefac_scale)
+            maxggain = GLOBAL_GAIN_MAX - 1; /* global_gain + scalefac_scale stays <= GLOBAL_GAIN_MAX */
+
+        /* inner_loop starts with the initial quantization step computed above
+         * and slowly increases until the bits < huff_bits.
+         * Thus it is important not to start with too large of an inital
+         * quantization step.  Too small is ok, but inner_loop will take longer
+         */
+        huff_bits = targ_bits - cod_info->quant.part2_length;
+        if (huff_bits <= 0)
+            break;
+
+        /*  increase quantizer stepsize until needed bits are below maximum
+         */
+        if (!raise_gain_until_fits(gfc, xrpow, cod_info, &prev_noise, huff_bits, maxggain))
+            break;
+
+        if (best_noise_info.over_count == 0) {
+            if (!raise_gain_until_fits(gfc, xrpow, cod_info, &prev_noise,
+                                       best_part2_3_length, maxggain))
+                break;
+        }
+
+        /* compute the distortion in this quantization */
+        (void) calc_noise(cod_info, l3_xmin, distort, &noise_info, &prev_noise);
+        noise_info.bits = cod_info->huffman.part2_3_length;
+
+        /* check if this quantization is better
+         * than our saved quantization */
+        if (cod_info->granule.block_type != SHORT_TYPE) /* NORM, START or STOP type */
+            better = cfg->quant_comp;
+        else
+            better = cfg->quant_comp_short;
+
+
+        better = quant_compare(better, &best_noise_info, &noise_info, cod_info, distort);
+
+
+        /* save data so we can restore this quantization later */
+        if (better) {
+            best_part2_3_length = cod_info->huffman.part2_3_length;
+            best_noise_info = noise_info;
+            best_huffman = cod_info->huffman;
+            best_quant = cod_info->quant;
+            best_is_current = 1;
+            age = 0;
+            if (restore_xrpow)
+                memcpy(save_xrpow, xrpow, sizeof(save_xrpow));
+        }
+        else {
+            /* early stop? */
+            if (cfg->full_outer_loop == 0) {
+                if (++age > search_limit && best_noise_info.over_count == 0)
+                    break;
+            }
         }
     }
+    while ((cod_info->quant.global_gain + cod_info->quant.scalefac_scale) < GLOBAL_GAIN_MAX);
 
-    assert((cod_info->global_gain + cod_info->scalefac_scale) <= 255);
+    if (!best_is_current) {
+        cod_info->huffman = best_huffman;
+        cod_info->quant = best_quant;
+    }
+    assert((cod_info->quant.global_gain + cod_info->quant.scalefac_scale) <= GLOBAL_GAIN_MAX);
     /*  finish up
      */
-    if (cfg->vbr == vbr_rh || cfg->vbr == vbr_mtrh || cfg->vbr == vbr_mt)
+    if (restore_xrpow)
         /* restore for reuse on next try */
-        memcpy(xrpow, save_xrpow, sizeof(FLOAT) * 576);
+        memcpy(xrpow, save_xrpow, sizeof(save_xrpow));
     /*  do the 'substep shaping'
      */
-    else if (gfc->sv_qnt.substep_shaping & 1)
+    else if (gfc->sv_qnt.substep_shaping & SUBSTEP_TRUNCATE)
         trancate_smallspectrums(gfc, cod_info, l3_xmin, xrpow);
 
+    STACKHACK_FREE(prev_noise);
+    STACKHACK_FREE(distort);
+    STACKHACK_FREE(save_xrpow);
+    STACKHACK_FREE(best_quant);
+    STACKHACK_FREE(best_huffman);
     return best_noise_info.over_count;
 }
+#undef best_huffman
+#undef best_quant
+#undef save_xrpow
+#undef distort
+#undef prev_noise
 
 
 
@@ -1230,7 +1233,6 @@ outer_loop(lame_internal_flags * gfc, gr_info * const cod_info, const FLOAT * co
 static void
 iteration_finish_one(lame_internal_flags * gfc, int gr, int ch)
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     III_side_info_t *const l3_side = &gfc->l3_side;
     gr_info *const cod_info = &l3_side->tt[gr][ch];
@@ -1261,12 +1263,18 @@ iteration_finish_one(lame_internal_flags * gfc, int gr, int ch)
 
 static void
 VBR_encode_granule(lame_internal_flags * gfc, gr_info * const cod_info, const FLOAT * const l3_xmin, /* allowed distortion of the scalefactor */
-                   FLOAT xrpow[576], /* coloured magnitudes of spectral values */
+                   FLOAT xrpow[SAMPLES_PER_GRANULE], /* coloured magnitudes of spectral values */
                    const int ch, int min_bits, int max_bits)
 {
-    DEBUGF(gfc,__FUNCTION__);
-    gr_info bst_cod_info;
-    FLOAT   bst_xrpow[576];
+    /* the best quantization so far, starting from the one cod_info holds */
+    STACKHACK_ARRAY(gr_huffman, bst_huffman, [1]); /* Arduino */
+#define bst_huffman ((*bst_huffman_ptr)[0])
+    bst_huffman = cod_info->huffman;
+    STACKHACK_ARRAY(gr_quant, bst_quant, [1]); /* Arduino */
+#define bst_quant ((*bst_quant_ptr)[0])
+    bst_quant = cod_info->quant;
+    STACKHACK_ARRAY(FLOAT, bst_xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
+#define bst_xrpow (*bst_xrpow_ptr)
     int const Max_bits = max_bits;
     int     real_bits = max_bits + 1;
     int     this_bits = (max_bits + min_bits) / 2;
@@ -1274,7 +1282,6 @@ VBR_encode_granule(lame_internal_flags * gfc, gr_info * const cod_info, const FL
     int const sfb21_extra = gfc->sv_qnt.sfb21_extra;
 
     assert(Max_bits <= MAX_BITS_PER_CHANNEL);
-    memset(bst_cod_info.l3_enc, 0, sizeof(bst_cod_info.l3_enc));
 
     /*  search within round about 40 bits of optimal
      */
@@ -1298,12 +1305,13 @@ VBR_encode_granule(lame_internal_flags * gfc, gr_info * const cod_info, const FL
             /*  now we know it can be done with "real_bits"
              *  and maybe we can skip some iterations
              */
-            real_bits = cod_info->part2_3_length;
+            real_bits = cod_info->huffman.part2_3_length;
 
             /*  store best quantization so far
              */
-            bst_cod_info = *cod_info;
-            memcpy(bst_xrpow, xrpow, sizeof(FLOAT) * 576);
+            bst_huffman = cod_info->huffman;
+            bst_quant = cod_info->quant;
+            memcpy(bst_xrpow, xrpow, sizeof(bst_xrpow));
 
             /*  try with fewer bits
              */
@@ -1319,27 +1327,26 @@ VBR_encode_granule(lame_internal_flags * gfc, gr_info * const cod_info, const FL
             this_bits = (max_bits + min_bits) / 2;
 
             if (found) {
-                found = 2;
                 /*  start again with best quantization so far
                  */
-                *cod_info = bst_cod_info;
-                memcpy(xrpow, bst_xrpow, sizeof(FLOAT) * 576);
+                cod_info->huffman = bst_huffman;
+                cod_info->quant = bst_quant;
+                memcpy(xrpow, bst_xrpow, sizeof(bst_xrpow));
             }
         }
     } while (dbits > 12);
 
     gfc->sv_qnt.sfb21_extra = sfb21_extra;
 
-    /*  found=0 => nothing found, use last one
-     *  found=1 => we just found the best and left the loop
-     *  found=2 => we restored a good one and have now l3_enc to restore too
-     */
-    if (found == 2) {
-        memcpy(cod_info->l3_enc, bst_cod_info.l3_enc, sizeof(int) * 576);
-    }
-    assert(cod_info->part2_3_length <= Max_bits);
+    assert(cod_info->huffman.part2_3_length <= Max_bits);
 
+    STACKHACK_FREE(bst_xrpow);
+    STACKHACK_FREE(bst_quant);
+    STACKHACK_FREE(bst_huffman);
 }
+#undef bst_huffman
+#undef bst_quant
+#undef bst_xrpow
 
 
 
@@ -1349,31 +1356,18 @@ VBR_encode_granule(lame_internal_flags * gfc, gr_info * const cod_info, const FL
  *
  *  Robert Hegemann 2000-09-05
  *
- *  calculates
- *  * how many bits are available for analog silent granules
- *  * how many bits to use for the lowest allowed bitrate
- *  * how many bits each bitrate would provide
+ *  calculates how many bits each bitrate would provide
  *
  ************************************************************************/
 
 static void
 get_framebits(lame_internal_flags * gfc, int frameBits[15])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     EncResult_t *const eov = &gfc->ov_enc;
     int     bitsPerFrame, i;
 
-    /*  always use at least this many bits per granule per channel
-     *  unless we detect analog silence, see below
-     */
-    eov->bitrate_index = cfg->vbr_min_bitrate_index;
-    bitsPerFrame = getframebits(gfc);
-
-    /*  bits for analog silence
-     */
     eov->bitrate_index = 1;
-    bitsPerFrame = getframebits(gfc);
 
     for (i = 1; i <= cfg->vbr_max_bitrate_index; i++) {
         eov->bitrate_index = i;
@@ -1406,6 +1400,52 @@ get_framebits(lame_internal_flags * gfc, int frameBits[15])
 
 /* RH: this one needs to be overhauled sometime */
 
+/**
+ * \internal
+ * \brief Sets the masking_lower factor of a granule and channel from the
+ *        masking adjustment of its block type.
+ * \param gfc       the encoder state; receives sv_qnt.masking_lower.
+ * \param cod_info  the granule and channel.
+ * \param adjust    subtracted from the masking adjustment, in dB.
+ */
+static void
+set_masking_lower(lame_internal_flags * gfc, gr_info const *cod_info, FLOAT adjust)
+{
+    FLOAT   masking_lower_db;
+
+    if (cod_info->granule.block_type != SHORT_TYPE) { /* NORM, START or STOP type */
+        masking_lower_db = gfc->sv_qnt.mask_adjust - adjust;
+    }
+    else {
+        masking_lower_db = gfc->sv_qnt.mask_adjust_short - adjust;
+    }
+    gfc->sv_qnt.masking_lower = pow(10.0, masking_lower_db * 0.1);
+}
+
+/**
+ * \internal
+ * \brief Scales the bit budget of every granule and channel down in
+ *        proportion, when their sum is above the limit of the frame.
+ * \param cfg       the session; gives the granule and channel counts.
+ * \param max_bits  the budgets.
+ * \param bits      their sum.
+ * \param limit     the bits that the frame can hold.
+ */
+static void
+scale_max_bits(SessionConfig_t const *cfg, int max_bits[2][2], int bits, int limit)
+{
+    int     gr, ch;
+
+    for (gr = 0; gr < cfg->mode_gr; gr++) {
+        for (ch = 0; ch < cfg->channels_out; ch++) {
+            if (bits > limit && bits > 0) {
+                max_bits[gr][ch] *= limit;
+                max_bits[gr][ch] /= bits;
+            }
+        }
+    }
+}
+
 static int
 VBR_old_prepare(lame_internal_flags * gfc,
                 const FLOAT pe[2][2], FLOAT const ms_ener_ratio[2],
@@ -1413,17 +1453,17 @@ VBR_old_prepare(lame_internal_flags * gfc,
                 FLOAT l3_xmin[2][2][SFBMAX],
                 int frameBits[16], int min_bits[2][2], int max_bits[2][2], int bands[2][2])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     EncResult_t *const eov = &gfc->ov_enc;
 
-    FLOAT   masking_lower_db, adjust = 0.0;
+    FLOAT   adjust;
     int     gr, ch;
     int     analog_silence = 1;
     int     avg, mxb, bits = 0;
+    int     mean_bits;
 
     eov->bitrate_index = cfg->vbr_max_bitrate_index;
-    avg = ResvFrameBegin(gfc, &avg) / cfg->mode_gr;
+    avg = ResvFrameBegin(gfc, &mean_bits) / cfg->mode_gr;
 
     get_framebits(gfc, frameBits);
 
@@ -1436,15 +1476,13 @@ VBR_old_prepare(lame_internal_flags * gfc,
         for (ch = 0; ch < cfg->channels_out; ++ch) {
             gr_info *const cod_info = &gfc->l3_side.tt[gr][ch];
 
-            if (cod_info->block_type != SHORT_TYPE) { /* NORM, START or STOP type */
+            if (cod_info->granule.block_type != SHORT_TYPE) { /* NORM, START or STOP type */
                 adjust = 1.28 / (1 + exp(3.5 - pe[gr][ch] / 300.)) - 0.05;
-                masking_lower_db = gfc->sv_qnt.mask_adjust - adjust;
             }
             else {
                 adjust = 2.56 / (1 + exp(3.5 - pe[gr][ch] / 300.)) - 0.14;
-                masking_lower_db = gfc->sv_qnt.mask_adjust_short - adjust;
             }
-            gfc->sv_qnt.masking_lower = pow(10.0, masking_lower_db * 0.1);
+            set_masking_lower(gfc, cod_info, adjust);
 
             init_outer_loop(gfc, cod_info);
             bands[gr][ch] = calc_xmin(gfc, &ratio[gr][ch], cod_info, l3_xmin[gr][ch]);
@@ -1456,17 +1494,13 @@ VBR_old_prepare(lame_internal_flags * gfc,
             bits += max_bits[gr][ch];
         }
     }
+    scale_max_bits(cfg, max_bits, bits, frameBits[cfg->vbr_max_bitrate_index]);
     for (gr = 0; gr < cfg->mode_gr; gr++) {
         for (ch = 0; ch < cfg->channels_out; ch++) {
-            if (bits > frameBits[cfg->vbr_max_bitrate_index] && bits > 0) {
-                max_bits[gr][ch] *= frameBits[cfg->vbr_max_bitrate_index];
-                max_bits[gr][ch] /= bits;
-            }
             if (min_bits[gr][ch] > max_bits[gr][ch])
                 min_bits[gr][ch] = max_bits[gr][ch];
-
-        }               /* for ch */
-    }                   /* for gr */
+        }
+    }
 
     return analog_silence;
 }
@@ -1475,18 +1509,17 @@ static void
 bitpressure_strategy(lame_internal_flags const *gfc,
                      FLOAT l3_xmin[2][2][SFBMAX], const int min_bits[2][2], int max_bits[2][2])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     int     gr, ch, sfb;
     for (gr = 0; gr < cfg->mode_gr; gr++) {
         for (ch = 0; ch < cfg->channels_out; ch++) {
             gr_info const *const gi = &gfc->l3_side.tt[gr][ch];
             FLOAT  *pxmin = l3_xmin[gr][ch];
-            for (sfb = 0; sfb < gi->psy_lmax; sfb++)
+            for (sfb = 0; sfb < gi->granule.psy_lmax; sfb++)
                 *pxmin++ *= 1. + .029 * sfb * sfb / SBMAX_l / SBMAX_l;
 
-            if (gi->block_type == SHORT_TYPE) {
-                for (sfb = gi->sfb_smin; sfb < SBMAX_s; sfb++) {
+            if (gi->granule.block_type == SHORT_TYPE) {
+                for (sfb = gi->granule.sfb_smin; sfb < SBMAX_s; sfb++) {
                     *pxmin++ *= 1. + .029 * sfb * sfb / SBMAX_s / SBMAX_s;
                     *pxmin++ *= 1. + .029 * sfb * sfb / SBMAX_s / SBMAX_s;
                     *pxmin++ *= 1. + .029 * sfb * sfb / SBMAX_s / SBMAX_s;
@@ -1509,29 +1542,19 @@ bitpressure_strategy(lame_internal_flags const *gfc,
  *
  ************************************************************************/
 
-struct struct_VBR_iteration_loop {
-    FLOAT   l3_xmin[2][2][SFBMAX];
-    FLOAT   xrpow[2][2][576];
-};
-
-
 void
 VBR_old_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
                        const FLOAT ms_ener_ratio[2], const III_psy_ratio ratio[2][2])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     EncResult_t *const eov = &gfc->ov_enc;
+    STACKHACK_ARRAY(FLOAT, l3_xmin, [2][2][SFBMAX]); /* Arduino */
+#define l3_xmin (*l3_xmin_ptr)
 
-#if USE_STACK_HACK 
-    struct struct_VBR_iteration_loop *data = (struct struct_VBR_iteration_loop*) stackhack_alloc(sizeof(struct struct_VBR_iteration_loop));
-#else
-    struct struct_VBR_iteration_loop loop;
-    struct struct_VBR_iteration_loop *data = &loop;
-#endif
-
+    STACKHACK_ARRAY(FLOAT, xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
+#define xrpow (*xrpow_ptr)
     int     bands[2][2];
-    int     frameBits[15];
+    int     frameBits[16];
     int     used_bits;
     int     bits;
     int     min_bits[2][2], max_bits[2][2];
@@ -1540,7 +1563,7 @@ VBR_old_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
     III_side_info_t *const l3_side = &gfc->l3_side;
 
     analog_silence = VBR_old_prepare(gfc, pe, ms_ener_ratio, ratio,
-                                     data->l3_xmin, frameBits, min_bits, max_bits, bands);
+                                     l3_xmin, frameBits, min_bits, max_bits, bands);
 
     /*---------------------------------*/
     for (;;) {
@@ -1557,7 +1580,7 @@ VBR_old_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
 
                 /*  init_outer_loop sets up cod_info, scalefac and xrpow
                  */
-                ret = init_xrpow(gfc, cod_info, (FLOAT*)data->xrpow);
+                ret = init_xrpow(gfc, cod_info, xrpow);
                 if (ret == 0 || max_bits[gr][ch] == 0) {
                     /*  xr contains no energy
                      *  l3_enc, our encoding data, will be quantized to zero
@@ -1565,16 +1588,16 @@ VBR_old_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
                     continue; /* with next channel */
                 }
 
-                VBR_encode_granule(gfc, cod_info, data->l3_xmin[gr][ch], (FLOAT*)data->xrpow,
+                VBR_encode_granule(gfc, cod_info, l3_xmin[gr][ch], xrpow,
                                    ch, min_bits[gr][ch], max_bits[gr][ch]);
 
                 /*  do the 'substep shaping'
                  */
-                if (gfc->sv_qnt.substep_shaping & 1) {
-                    trancate_smallspectrums(gfc, &l3_side->tt[gr][ch], data->l3_xmin[gr][ch], (FLOAT*)data->xrpow);
+                if (gfc->sv_qnt.substep_shaping & SUBSTEP_TRUNCATE) {
+                    trancate_smallspectrums(gfc, &l3_side->tt[gr][ch], l3_xmin[gr][ch], xrpow);
                 }
 
-                ret = cod_info->part2_3_length + cod_info->part2_length;
+                ret = cod_info->huffman.part2_3_length + cod_info->quant.part2_length;
                 used_bits += ret;
             }           /* for ch */
         }               /* for gr */
@@ -1598,7 +1621,7 @@ VBR_old_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
         if (used_bits <= bits)
             break;
 
-        bitpressure_strategy(gfc, data->l3_xmin, (const int (*)[2])min_bits, max_bits);
+        bitpressure_strategy(gfc, l3_xmin, (const int (*)[2])min_bits, max_bits);
 
     }                   /* breaks adjusted */
     /*--------------------------------------*/
@@ -1609,11 +1632,11 @@ VBR_old_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
         }               /* for ch */
     }                   /* for gr */
     ResvFrameEnd(gfc, mean_bits);
-
-#if USE_STACK_HACK 
-    stackhack_free(data);
-#endif
+    STACKHACK_FREE(xrpow);
+    STACKHACK_FREE(l3_xmin);
 }
+#undef l3_xmin
+#undef xrpow
 
 
 
@@ -1623,7 +1646,6 @@ VBR_new_prepare(lame_internal_flags * gfc,
                 FLOAT l3_xmin[2][2][SFBMAX], int frameBits[16], int max_bits[2][2],
                 int* max_resv)
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     EncResult_t *const eov = &gfc->ov_enc;
 
@@ -1664,15 +1686,7 @@ VBR_new_prepare(lame_internal_flags * gfc,
             bits += max_bits[gr][ch];
         }
     }
-    for (gr = 0; gr < cfg->mode_gr; gr++) {
-        for (ch = 0; ch < cfg->channels_out; ch++) {
-            if (bits > maximum_framebits && bits > 0) {
-                max_bits[gr][ch] *= maximum_framebits;
-                max_bits[gr][ch] /= bits;
-            }
-
-        }               /* for ch */
-    }                   /* for gr */
+    scale_max_bits(cfg, max_bits, bits, maximum_framebits);
     if (analog_silence) {
         *max_resv = 0;
     }
@@ -1680,35 +1694,31 @@ VBR_new_prepare(lame_internal_flags * gfc,
 }
 
 
+
 void
 VBR_new_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
-                       const FLOAT ms_ener_ratio[2], const III_psy_ratio ratio[2][2])
+                       LAME_UNUSED const FLOAT ms_ener_ratio[2], const III_psy_ratio ratio[2][2])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     EncResult_t *const eov = &gfc->ov_enc;
-#if USE_STACK_HACK 
-    struct struct_VBR_iteration_loop *data = (struct struct_VBR_iteration_loop*) stackhack_alloc(sizeof(struct struct_VBR_iteration_loop));
-#else
-    struct struct_VBR_iteration_loop loop_data;
-    struct struct_VBR_iteration_loop *data = &loop_data;
-#endif
+    STACKHACK_ARRAY(FLOAT, l3_xmin, [2][2][SFBMAX]); /* Arduino */
+#define l3_xmin (*l3_xmin_ptr)
 
-    int     frameBits[15];
+    STACKHACK_ARRAY(FLOAT, xrpow, [2][2][SAMPLES_PER_GRANULE]); /* Arduino */
+#define xrpow (*xrpow_ptr)
+    int     frameBits[16];
     int     used_bits;
     int     max_bits[2][2];
     int     ch, gr, analog_silence, pad;
     III_side_info_t *const l3_side = &gfc->l3_side;
 
-    const FLOAT (*const_l3_xmin)[2][SFBMAX] = (const FLOAT (*)[2][SFBMAX])data->l3_xmin;
-    const FLOAT (*const_xrpow)[2][576] = (const FLOAT (*)[2][576])data->xrpow;
+    const FLOAT (*const_l3_xmin)[2][SFBMAX] = (const FLOAT (*)[2][SFBMAX])l3_xmin;
+    const FLOAT (*const_xrpow)[2][SAMPLES_PER_GRANULE] = (const FLOAT (*)[2][SAMPLES_PER_GRANULE])xrpow;
     const int (*const_max_bits)[2] = (const int (*)[2])max_bits;
-    
-    (void) ms_ener_ratio; /* not used */
 
-    memset(data->xrpow, 0, sizeof(data->xrpow));
+    memset(xrpow, 0, sizeof(xrpow));
 
-    analog_silence = VBR_new_prepare(gfc, pe, ratio, data->l3_xmin, frameBits, max_bits, &pad);
+    analog_silence = VBR_new_prepare(gfc, pe, ratio, l3_xmin, frameBits, max_bits, &pad);
 
     for (gr = 0; gr < cfg->mode_gr; gr++) {
         for (ch = 0; ch < cfg->channels_out; ch++) {
@@ -1716,7 +1726,7 @@ VBR_new_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
 
             /*  init_outer_loop sets up cod_info, scalefac and xrpow
              */
-            if (0 == init_xrpow(gfc, cod_info, data->xrpow[gr][ch])) {
+            if (0 == init_xrpow(gfc, cod_info, xrpow[gr][ch])) {
                 max_bits[gr][ch] = 0; /* silent granule needs no bits */
             }
         }               /* for ch */
@@ -1762,14 +1772,6 @@ VBR_new_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
         }
     }
     else {
-#if 0
-        static int mmm = 0;
-        int     fff = getFramesize_kbps(gfc, used_bits);
-        int     hhh = getFramesize_kbps(gfc, MAX_BITS_PER_GRANULE * cfg->mode_gr);
-        if (mmm < fff)
-            mmm = fff;
-        printf("demand=%3d kbps  max=%3d kbps   limit=%3d kbps\n", fff, mmm, hhh);
-#endif
         eov->bitrate_index = 0;
     }
     if (used_bits <= frameBits[eov->bitrate_index]) {
@@ -1789,12 +1791,13 @@ VBR_new_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
         /* SHOULD NOT HAPPEN INTERNAL ERROR
          */
         ERRORF(gfc, "INTERNAL ERROR IN VBR NEW CODE, please send bug report\n");
-        lame_abort();
+        gfc->sv_enc.internal_error = 1;
     }
-#if USE_STACK_HACK 
-    stackhack_free(data);
-#endif
+    STACKHACK_FREE(xrpow);
+    STACKHACK_FREE(l3_xmin);
 }
+#undef l3_xmin
+#undef xrpow
 
 
 
@@ -1814,25 +1817,26 @@ static void
 calc_target_bits(lame_internal_flags * gfc,
                  const FLOAT pe[2][2],
                  FLOAT const ms_ener_ratio[2],
-                 int targ_bits[2][2], int *analog_silence_bits, int *max_frame_bits)
+                 int targ_bits_out[2][2], int *analog_silence_bits_out,
+                 int *max_frame_bits_out)
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     EncResult_t *const eov = &gfc->ov_enc;
     III_side_info_t const *const l3_side = &gfc->l3_side;
     FLOAT   res_factor;
     int     gr, ch, totbits, mean_bits;
-    int     framesize = 576 * cfg->mode_gr;
+    int     framesize = SAMPLES_PER_GRANULE * cfg->mode_gr;
+    int     max_frame_bits=0, analog_silence_bits=0, targ_bits[2][2]={0};
 
     eov->bitrate_index = cfg->vbr_max_bitrate_index;
-    *max_frame_bits = ResvFrameBegin(gfc, &mean_bits);
+    max_frame_bits = ResvFrameBegin(gfc, &mean_bits);
 
     eov->bitrate_index = 1;
     mean_bits = getframebits(gfc) - cfg->sideinfo_len * 8;
-    *analog_silence_bits = mean_bits / (cfg->mode_gr * cfg->channels_out);
+    analog_silence_bits = mean_bits / (cfg->mode_gr * cfg->channels_out);
 
     mean_bits = cfg->vbr_avg_bitrate_kbps * framesize * 1000;
-    if (gfc->sv_qnt.substep_shaping & 1)
+    if (gfc->sv_qnt.substep_shaping & SUBSTEP_TRUNCATE)
         mean_bits *= 1.09;
     mean_bits /= cfg->samplerate_out;
     mean_bits -= cfg->sideinfo_len * 8;
@@ -1869,13 +1873,12 @@ calc_target_bits(lame_internal_flags * gfc,
             targ_bits[gr][ch] = res_factor * mean_bits;
 
             if (pe[gr][ch] > 700) {
-                int     add_bits = (pe[gr][ch] - 700) / 1.4;
+                int     add_bits = bits_in_range((pe[gr][ch] - 700) / 1.4, 0, mean_bits * 3 / 2);
 
                 gr_info const *const cod_info = &l3_side->tt[gr][ch];
-                targ_bits[gr][ch] = res_factor * mean_bits;
 
                 /* short blocks use a little extra, no matter what the pe */
-                if (cod_info->block_type == SHORT_TYPE) {
+                if (cod_info->granule.block_type == SHORT_TYPE) {
                     if (add_bits < mean_bits / 2)
                         add_bits = mean_bits / 2;
                 }
@@ -1919,14 +1922,31 @@ calc_target_bits(lame_internal_flags * gfc,
 
     /*  repartion target bits if needed
      */
-    if (totbits > *max_frame_bits && totbits > 0) {
+    if (totbits > max_frame_bits && max_frame_bits > 0) {
+        int const act_totbits = totbits;
+        totbits = 0;
         for (gr = 0; gr < cfg->mode_gr; gr++) {
             for (ch = 0; ch < cfg->channels_out; ch++) {
-                targ_bits[gr][ch] *= *max_frame_bits;
-                targ_bits[gr][ch] /= totbits;
+                targ_bits[gr][ch] *= max_frame_bits;
+                targ_bits[gr][ch] /= act_totbits;
+                totbits += targ_bits[gr][ch];
             }
         }
     }
+    assert( totbits <= max_frame_bits );
+
+    /*  set output arguments
+     */
+    for (gr = 0; gr < cfg->mode_gr; gr++) {
+        for (ch = 0; ch < cfg->channels_out; ch++) {
+            int const gr_ch_bits = targ_bits[gr][ch];
+            targ_bits_out[gr][ch] = gr_ch_bits;
+            if (analog_silence_bits > gr_ch_bits)
+                analog_silence_bits = gr_ch_bits;
+        }
+    }
+    *analog_silence_bits_out = analog_silence_bits;
+    *max_frame_bits_out = max_frame_bits;
 }
 
 
@@ -1948,11 +1968,12 @@ void
 ABR_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
                    const FLOAT ms_ener_ratio[2], const III_psy_ratio ratio[2][2])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
     EncResult_t *const eov = &gfc->ov_enc;
-    FLOAT   l3_xmin[SFBMAX];
-    FLOAT   xrpow[576];
+    STACKHACK_ARRAY(FLOAT, l3_xmin, [SFBMAX]); /* Arduino */
+#define l3_xmin (*l3_xmin_ptr)
+    STACKHACK_ARRAY(FLOAT, xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
+#define xrpow (*xrpow_ptr)
     int     targ_bits[2][2];
     int     mean_bits, max_frame_bits;
     int     ch, gr, ath_over;
@@ -1972,20 +1993,8 @@ ABR_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
             ms_convert(&gfc->l3_side, gr);
         }
         for (ch = 0; ch < cfg->channels_out; ch++) {
-            FLOAT   adjust, masking_lower_db;
             cod_info = &l3_side->tt[gr][ch];
-
-            if (cod_info->block_type != SHORT_TYPE) { /* NORM, START or STOP type */
-                /* adjust = 1.28/(1+exp(3.5-pe[gr][ch]/300.))-0.05; */
-                adjust = 0;
-                masking_lower_db = gfc->sv_qnt.mask_adjust - adjust;
-            }
-            else {
-                /* adjust = 2.56/(1+exp(3.5-pe[gr][ch]/300.))-0.14; */
-                adjust = 0;
-                masking_lower_db = gfc->sv_qnt.mask_adjust_short - adjust;
-            }
-            gfc->sv_qnt.masking_lower = pow(10.0, masking_lower_db * 0.1);
+            set_masking_lower(gfc, cod_info, 0);
 
 
             /*  cod_info, scalefac and xrpow get initialized in init_outer_loop
@@ -2003,6 +2012,8 @@ ABR_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
                 (void) outer_loop(gfc, cod_info, l3_xmin, xrpow, ch, targ_bits[gr][ch]);
             }
             iteration_finish_one(gfc, gr, ch);
+            assert(cod_info->huffman.part2_3_length <= MAX_BITS_PER_CHANNEL);
+            assert(cod_info->huffman.part2_3_length <= targ_bits[gr][ch]);
         }               /* ch */
     }                   /* gr */
 
@@ -2016,7 +2027,11 @@ ABR_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
     assert(eov->bitrate_index <= cfg->vbr_max_bitrate_index);
 
     ResvFrameEnd(gfc, mean_bits);
+    STACKHACK_FREE(xrpow);
+    STACKHACK_FREE(l3_xmin);
 }
+#undef l3_xmin
+#undef xrpow
 
 
 
@@ -2037,10 +2052,11 @@ void
 CBR_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
                    const FLOAT ms_ener_ratio[2], const III_psy_ratio ratio[2][2])
 {
-    DEBUGF(gfc,__FUNCTION__);
     SessionConfig_t const *const cfg = &gfc->cfg;
-    FLOAT   l3_xmin[SFBMAX];
-    FLOAT   xrpow[576];
+    STACKHACK_ARRAY(FLOAT, l3_xmin, [SFBMAX]); /* Arduino */
+#define l3_xmin (*l3_xmin_ptr)
+    STACKHACK_ARRAY(FLOAT, xrpow, [SAMPLES_PER_GRANULE]); /* Arduino */
+#define xrpow (*xrpow_ptr)
     int     targ_bits[2];
     int     mean_bits, max_bits;
     int     gr, ch;
@@ -2062,20 +2078,8 @@ CBR_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
         }
 
         for (ch = 0; ch < cfg->channels_out; ch++) {
-            FLOAT   adjust, masking_lower_db;
             cod_info = &l3_side->tt[gr][ch];
-
-            if (cod_info->block_type != SHORT_TYPE) { /* NORM, START or STOP type */
-                /* adjust = 1.28/(1+exp(3.5-pe[gr][ch]/300.))-0.05; */
-                adjust = 0;
-                masking_lower_db = gfc->sv_qnt.mask_adjust - adjust;
-            }
-            else {
-                /* adjust = 2.56/(1+exp(3.5-pe[gr][ch]/300.))-0.14; */
-                adjust = 0;
-                masking_lower_db = gfc->sv_qnt.mask_adjust_short - adjust;
-            }
-            gfc->sv_qnt.masking_lower = pow(10.0, masking_lower_db * 0.1);
+            set_masking_lower(gfc, cod_info, 0);
 
             /*  init_outer_loop sets up cod_info, scalefac and xrpow
              */
@@ -2090,10 +2094,14 @@ CBR_iteration_loop(lame_internal_flags * gfc, const FLOAT pe[2][2],
             }
 
             iteration_finish_one(gfc, gr, ch);
-            assert(cod_info->part2_3_length <= MAX_BITS_PER_CHANNEL);
-            assert(cod_info->part2_3_length <= targ_bits[ch]);
+            assert(cod_info->huffman.part2_3_length <= MAX_BITS_PER_CHANNEL);
+            assert(cod_info->huffman.part2_3_length <= targ_bits[ch]);
         }               /* for ch */
     }                   /* for gr */
 
     ResvFrameEnd(gfc, mean_bits);
+    STACKHACK_FREE(xrpow);
+    STACKHACK_FREE(l3_xmin);
 }
+#undef l3_xmin
+#undef xrpow
